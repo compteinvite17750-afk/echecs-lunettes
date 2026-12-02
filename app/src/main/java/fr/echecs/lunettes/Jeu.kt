@@ -1705,7 +1705,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
   }
 
   private fun ajouterCamera(s: DeviceSession) {
-    s.addCamera(StreamConfiguration(videoQuality = VideoQuality.MEDIUM, frameRate = 7))
+    s.addCamera(StreamConfiguration(videoQuality = VideoQuality.HIGH, frameRate = 7))
         .onSuccess { cam ->
           camera = cam
           val st = cam.stream
@@ -1727,6 +1727,54 @@ class Jeu(app: Application) : AndroidViewModel(app) {
   }
 
   @Volatile private var imagesLunettes = 0
+  @Volatile private var dernierYuv: ByteArray? = null
+  @Volatile private var dernierYuvW = 0
+  @Volatile private var dernierYuvH = 0
+
+  /** Image en couleur à partir d'une image vidéo des lunettes (YUV 4:2:0, plans séparés ou entrelacés). */
+  private fun yuvVersBitmap(d: ByteArray, w: Int, h: Int): Bitmap? {
+    try {
+      val n = w * h
+      if (w <= 0 || h <= 0 || d.size < n + n / 2) return null
+      // U et V entrelacés (NV12/NV21) ou en deux plans (I420) ? les voisins diffèrent plus s'ils sont entrelacés
+      var d1 = 0L
+      var d2 = 0L
+      val lim = minOf(n / 2 - 4, 40000)
+      var i = 0
+      while (i < lim) {
+        val a = d[n + i].toInt() and 255
+        d1 += abs(a - (d[n + i + 1].toInt() and 255))
+        d2 += abs(a - (d[n + i + 2].toInt() and 255))
+        i += 2
+      }
+      val entrelace = d1 > d2 * 3 / 2
+      val px = IntArray(n)
+      val cw = w / 2
+      for (r in 0 until h) {
+        val ligne = (r / 2) * cw
+        for (c in 0 until w) {
+          val yy = d[r * w + c].toInt() and 255
+          val ci = ligne + c / 2
+          val u: Int
+          val v: Int
+          if (entrelace) {
+            u = (d[n + 2 * ci].toInt() and 255) - 128
+            v = (d[n + 2 * ci + 1].toInt() and 255) - 128
+          } else {
+            u = (d[n + ci].toInt() and 255) - 128
+            v = (d[n + n / 4 + ci].toInt() and 255) - 128
+          }
+          val rr = (yy + 1.402f * v).toInt().coerceIn(0, 255)
+          val gg = (yy - 0.344f * u - 0.714f * v).toInt().coerceIn(0, 255)
+          val bb = (yy + 1.772f * u).toInt().coerceIn(0, 255)
+          px[r * w + c] = (0xFF shl 24) or (rr shl 16) or (gg shl 8) or bb
+        }
+      }
+      return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+    } catch (e: Exception) {
+      return null
+    }
+  }
   @Volatile private var dernierApercu = 0L
 
   private fun surImage(f: VideoFrame) {
@@ -1739,14 +1787,18 @@ class Jeu(app: Application) : AndroidViewModel(app) {
     val h = f.height
     val buf = f.buffer.duplicate()
     if (w <= 0 || h <= 0 || buf.remaining() < w * h) return
-    val y = ByteArray(w * h)
-    buf.get(y, 0, w * h)
+    val tout = ByteArray(buf.remaining())
+    buf.get(tout)
+    val y = tout.copyOfRange(0, w * h)
+    dernierYuv = tout
+    dernierYuvW = w
+    dernierYuvH = h
     // petit aperçu de ce que voient les lunettes, une fois par seconde
     val now = SystemClock.elapsedRealtime()
     if (now - dernierApercu > 1000L) {
       dernierApercu = now
       try {
-        val ap = Detecteur.depuisY(y, w, h)
+        val ap = yuvVersBitmap(tout, w, h) ?: Detecteur.depuisY(y, w, h)
         _etat.update { it.copy(apercuLunettes = ap) }
       } catch (e: Exception) {
         noter("LUNETTES aperçu impossible : ${e.message}")
@@ -1784,9 +1836,10 @@ class Jeu(app: Application) : AndroidViewModel(app) {
     val calme = maintenant - dernierMouvement > CALME_MS
     if (occupe.get() || lectureVideo) return
     val verif = verifDemandeeA in 1..maintenant
-    val periodique = maintenant - derniereCapture > (if (telephone) (if (maintenant - dernierMouvement > 3000L) 2500L else 600L) else VERIF_MS)
+    // téléphone tenu à la main ou lunettes sur la tête : l'image bouge tout le temps, je regarde souvent
+    val periodique = maintenant - derniereCapture > (if (maintenant - dernierMouvement > 3000L) 2500L else 600L)
     // Téléphone tenu à la main : l'image ne se calme jamais, on regarde quand même de temps en temps.
-    val force = telephone && !calme && maintenant - derniereCapture > 500L
+    val force = !calme && maintenant - derniereCapture > 500L
     if (((calme && (aBouge || verif || periodique)) || force) && partieEnCours()) {
       aBouge = false
       verifDemandeeA = 0
@@ -2019,7 +2072,9 @@ class Jeu(app: Application) : AndroidViewModel(app) {
           val y = dernierY
           if (y != null) {
             idImg = suivi.id()
-            img = Detecteur.depuisY(y, dernierYw, dernierYh)
+            val c = dernierYuv
+            img = (if (c != null) withContext(Dispatchers.Default) { yuvVersBitmap(c, dernierYuvW, dernierYuvH) } else null)
+                ?: Detecteur.depuisY(y, dernierYw, dernierYh)
           }
         }
         if (img == null) {
