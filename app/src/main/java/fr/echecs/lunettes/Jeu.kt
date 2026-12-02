@@ -386,23 +386,35 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       when (t) { 'k' -> "un roi"; 'q' -> "une dame"; 'r' -> "une tour"; 'b' -> "un fou"; 'n' -> "un cavalier"; else -> "un pion" }
 
   private fun verifierPlacement(vue: Lecteur.Vue, b: CharArray) {
-    for (s in 0 until 64) {
-      val a = b[s]
-      if (a == '.') continue
-      val att = a.lowercaseChar()
-      val t = vue.typeSur(s)
-      if (t == ' ' || t == att || placementDit.contains(s)) {
-        placementVu.remove(s)
-        continue
+    // la reconnaissance du type d'une pièce seule n'est pas assez sûre : je ne signale que deux pièces
+    // échangées (chacune vue à la place de l'autre), plusieurs lectures de suite
+    val vu = CharArray(64) { if (b[it] == '.') ' ' else vue.typeSur(it) }
+    val paires = HashSet<Int>()
+    for (s1 in 0 until 64) {
+      val a1 = b[s1]
+      if (a1 == '.' || vu[s1] == ' ' || vu[s1] == a1.lowercaseChar()) continue
+      for (s2 in s1 + 1 until 64) {
+        val a2 = b[s2]
+        if (a2 == '.' || a1.isUpperCase() != a2.isUpperCase()) continue
+        if (vu[s1] == a2.lowercaseChar() && vu[s2] == a1.lowercaseChar()) paires.add(s1 * 64 + s2)
       }
-      val p = placementVu[s]
-      val n = if (p != null && p.first == t) p.second + 1 else 1
-      placementVu[s] = Pair(t, n)
-      if (n >= 3 && placementDit.size < 8) {
-        placementDit.add(s)
-        val case = "" + ('a' + s % 8) + (8 - s / 8)
-        noter("PLACEMENT : en $case je vois ${nomPiece(t)} au lieu de ${nomPiece(att)}")
-        parle("Attention : en $case, je vois ${nomPiece(t)} au lieu d'${nomPiece(att)}. Vérifie le placement.")
+    }
+    for (k in placementVu.keys.toList()) if (!paires.contains(k)) placementVu.remove(k)
+    for (k in paires) {
+      if (placementDit.contains(k)) continue
+      val n = (placementVu[k]?.second ?: 0) + 1
+      placementVu[k] = Pair(' ', n)
+      if (n >= 4) {
+        val s1 = k / 64
+        val s2 = k % 64
+        val camp = if (b[s1].isUpperCase()) -1 else -2 // une seule alerte par camp
+        if (placementDit.contains(camp)) continue
+        placementDit.add(camp)
+        placementDit.add(k)
+        val c1 = "" + ('a' + s1 % 8) + (8 - s1 / 8)
+        val c2 = "" + ('a' + s2 % 8) + (8 - s2 / 8)
+        noter("PLACEMENT : pièces échangées en $c1 et $c2")
+        parle("Attention : des pièces mal placées ont été repérées chez les ${if (camp == -1) "blancs" else "noirs"}.")
       }
     }
   }
@@ -858,6 +870,43 @@ class Jeu(app: Application) : AndroidViewModel(app) {
     return nouveau
   }
 
+  private var retourK = 0
+  private var retourN = 0
+
+  /** L'image colle nettement mieux avec la partie d'il y a 1 à 4 coups : ces coups n'ont pas eu lieu, je les enlève. */
+  private fun revenirEnArriere(vue: Lecteur.Vue, actuel: Int, extras: Int, minK: Int = 1): Boolean {
+    val m = moteur ?: return false
+    if (coups.isEmpty()) return false
+    var mk = 0
+    var me = 99
+    for (k in minK..minOf(4, coups.size)) {
+      val pre = coups.subList(0, coups.size - k).toList()
+      val e = try { vue.ecart(Partie.depuisFen(m.etat(positionDe(pre))[0])) - extras } catch (x: Exception) { 99 }
+      if (e < me) { me = e; mk = k }
+    }
+    if (mk == 0 || me > 3 || me > actuel - extras - 3) { retourK = 0; return false }
+    if (retourK != mk) { retourK = mk; retourN = 1; return false }
+    retourN++
+    if (retourN < 2) return false // vu deux fois de suite avant d'agir
+    retourK = 0
+    val enleves = coups.takeLast(mk)
+    repeat(mk) { coups.removeAt(coups.size - 1) }
+    attendMonCoup = false
+    coupEnAttente = null
+    incertain = 0
+    attenteVaine = 0
+    noter("RETOUR EN ARRIERE : $mk coup(s) enlevé(s) $enleves (écart=$me, actuel=$actuel)")
+    sauver()
+    majPartie()
+    val trait = m.etat(position())[0].split(" ")[1][0]
+    if (trait == moi) {
+      proposer("Je m'étais trompé, je reprends. ", "Je m'étais trompé, je reprends. ")
+    } else {
+      parle("Je m'étais trompé : ces coups n'ont pas été joués. J'attends le coup de l'adversaire.")
+    }
+    return true
+  }
+
   /** La lecture normale ne comprend plus : si le suivi par hypothèses a une autre version de la partie, je la prends. */
   private fun recalerSurSuiveur(vue: Lecteur.Vue? = null, actuel: Int = 99): Boolean {
     val sv = suiveur ?: return false
@@ -1097,6 +1146,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
           val eAv = if (av != null) Partie.ecart(r.obs, av) else 99
           if (eAv - extras > 3 && actuel - extras > 3) {
             attenteVaine++
+            if (!lectureVideo && revenirEnArriere(choix.vue, actuel, extras, 2)) return
             if (!lectureVideo && recalerSurSuiveur(choix.vue, actuel)) {
               attenteVaine = 0
               return
@@ -1123,6 +1173,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
             incertain = 0
             return
           }
+          if (!lectureVideo && revenirEnArriere(choix.vue, actuel, extras)) return
           if (!lectureVideo && incertain >= 1 && recalerSurSuiveur(choix.vue, actuel)) {
             incertain = 0
             return
