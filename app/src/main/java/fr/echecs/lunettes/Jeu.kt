@@ -381,6 +381,8 @@ class Jeu(app: Application) : AndroidViewModel(app) {
   // pièces mal placées au départ (ex. roi et dame inversés) : vu plusieurs fois de suite -> je le dis une fois
   private val placementVu = HashMap<Int, Pair<Char, Int>>()
   private val placementDit = HashSet<Int>()
+  @Volatile private var placementAlerte = false
+  private var placementBon = 0
 
   private fun nomPiece(t: Char): String =
       when (t) { 'k' -> "un roi"; 'q' -> "une dame"; 'r' -> "une tour"; 'b' -> "un fou"; 'n' -> "un cavalier"; else -> "un pion" }
@@ -400,6 +402,17 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       }
     }
     for (k in placementVu.keys.toList()) if (!paires.contains(k)) placementVu.remove(k)
+    if (placementAlerte) {
+      placementBon = if (paires.isEmpty()) placementBon + 1 else 0
+      if (placementBon >= 3) {
+        placementAlerte = false
+        placementBon = 0
+        placementDit.clear()
+        incertain = 0
+        noter("PLACEMENT : corrigé")
+        parle("C'est bon, les pièces sont bien placées.")
+      }
+    }
     for (k in paires) {
       if (placementDit.contains(k)) continue
       val n = (placementVu[k]?.second ?: 0) + 1
@@ -411,6 +424,8 @@ class Jeu(app: Application) : AndroidViewModel(app) {
         if (placementDit.contains(camp)) continue
         placementDit.add(camp)
         placementDit.add(k)
+        placementAlerte = true
+        placementBon = 0
         val c1 = "" + ('a' + s1 % 8) + (8 - s1 / 8)
         val c2 = "" + ('a' + s2 % 8) + (8 - s2 / 8)
         noter("PLACEMENT : pièces échangées en $c1 et $c2")
@@ -423,6 +438,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
     viewModelScope.launch(Dispatchers.Default) {
       placementVu.clear()
       placementDit.clear()
+      placementAlerte = false
       coups.clear()
       baseFen = null
       partieActive = true
@@ -884,7 +900,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       val e = try { vue.ecart(Partie.depuisFen(m.etat(positionDe(pre))[0])) - extras } catch (x: Exception) { 99 }
       if (e < me) { me = e; mk = k }
     }
-    if (mk == 0 || me > 3 || me > actuel - extras - 3) { retourK = 0; return false }
+    if (mk == 0 || me > 4 || me > actuel - extras - 2) { retourK = 0; return false }
     if (retourK != mk) { retourK = mk; retourN = 1; return false }
     retourN++
     if (retourN < 2) return false // vu deux fois de suite avant d'agir
@@ -918,10 +934,18 @@ class Jeu(app: Application) : AndroidViewModel(app) {
     while (k < conf.size && k < coups.size && conf[k] == coups[k]) k++
     if (k == conf.size) return false // le suivi est en retard sur la partie : rien de nouveau
     // le suivi ne doit qu'ajouter des coups à la partie (pas réécrire ce qui a été validé), et pas plus de 2 d'un coup
-    if (k < coups.size || conf.size - coups.size > 2) {
+    if (k < coups.size || conf.size - coups.size > 1) {
       noter("RECALAGE refusé : le suivi réécrit la partie (commun=$k, partie=${coups.size}, suivi=${conf.size})")
       return false
     }
+    // le suivi ne peut ajouter qu'un coup de l'adversaire (mes coups, c'est moi qui les donne)
+    try {
+      val m1 = moteur
+      if (m1 != null && m1.etat(position())[0].split(" ")[1][0] == moi) {
+        noter("RECALAGE refusé : le suivi ajoute un coup de mon camp ${conf.takeLast(1)}")
+        return false
+      }
+    } catch (e: Exception) {}
     // l'image actuelle doit coller nettement mieux avec la partie du suivi qu'avec la mienne (sinon le suivi s'est trompé)
     if (vue != null) {
       val m0 = moteur ?: return false
@@ -1189,7 +1213,9 @@ class Jeu(app: Application) : AndroidViewModel(app) {
           statut("Je ne reconnais pas le coup (essai $incertain).")
           // avec les lunettes, l'image est moins nette : je laisse plus d'essais avant de me plaindre
           val plainte = if (telephone || lectureVideo) 4 else 10
-          if (incertain == plainte) parle("Je ne comprends pas le coup de l'adversaire. Vérifie que ses pièces sont bien dans leur case.")
+          if (incertain == plainte && coups.size <= 1 && placementAlerte) {
+            parle("Remets d'abord les pièces bien en place avant de commencer la partie.")
+          } else if (incertain == plainte) parle("Je ne comprends pas le coup de l'adversaire. Vérifie que ses pièces sont bien dans leur case.")
           if (incertain == plainte * 3) parle("Tape le coup de l'adversaire dans la case en bas de l'écran.")
           verifDemandeeA = SystemClock.elapsedRealtime() + 800
         } else if (petitEcart >= 6 && resynchroniser(choix.vue, meilleur.ecart, extras)) {
@@ -1221,8 +1247,10 @@ class Jeu(app: Application) : AndroidViewModel(app) {
         // coup peu net : la main de l'adversaire est peut-être encore sur la pièce -> je laisse passer du temps et des lectures concordantes
         val delaiConf = SystemClock.elapsedRealtime() - coupEnAttenteA
         val voulu = if (actuel - extras >= 3) 3 else 2
-        confirmeCoup++
-        if (confirmeCoup < voulu || delaiConf < 1200L) {
+        // une main posée sur l'échiquier cache des pièces : tant qu'il en manque, je ne valide pas
+        val mainDessus = choix.vue.nbPieces() < attendues - 2
+        if (!mainDessus) confirmeCoup++
+        if (mainDessus || confirmeCoup < voulu || delaiConf < 1200L) {
           verifDemandeeA = SystemClock.elapsedRealtime() + 700
           statut("Coup probable : ${Partie.decrire(b, meilleur.coup)}. Je vérifie…")
           return
