@@ -846,6 +846,20 @@ class Jeu(app: Application) : AndroidViewModel(app) {
     majPartie()
     statut("Je me recale sur la partie que je vois.")
     verifDemandeeA = SystemClock.elapsedRealtime() + 600
+    // si c'est maintenant à moi de jouer, je donne le coup tout de suite (sinon plus rien ne se passe : je n'analyse que pendant le tour de l'adversaire)
+    try {
+      val m = moteur
+      if (m != null) {
+        val pos = position()
+        val trait = m.etat(pos)[0].split(" ")[1][0]
+        if (trait == moi && m.coupsLegaux(pos).isNotEmpty()) {
+          noter("RECALAGE : c'est à moi, je propose un coup")
+          proposer("")
+        }
+      }
+    } catch (e: Exception) {
+      noter("RECALAGE : proposition impossible : ${e.message}")
+    }
     return true
   }
 
