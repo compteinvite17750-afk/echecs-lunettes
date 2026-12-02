@@ -1992,7 +1992,8 @@ class Jeu(app: Application) : AndroidViewModel(app) {
             if (img != null) idImg = idAvant
           }
         }
-        val st = if (telephone) null else flux
+        // pas de vraie photo avec les lunettes (bruit d'appareil photo à chaque fois) : j'utilise l'image de la vidéo
+        val st: Stream? = null
         if (st != null) {
           var photo: PhotoData? = null
           st.capturePhoto()
