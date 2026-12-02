@@ -378,8 +378,39 @@ class Jeu(app: Application) : AndroidViewModel(app) {
   }
 
   // ---------------- partie ----------------
+  // pièces mal placées au départ (ex. roi et dame inversés) : vu plusieurs fois de suite -> je le dis une fois
+  private val placementVu = HashMap<Int, Pair<Char, Int>>()
+  private val placementDit = HashSet<Int>()
+
+  private fun nomPiece(t: Char): String =
+      when (t) { 'k' -> "un roi"; 'q' -> "une dame"; 'r' -> "une tour"; 'b' -> "un fou"; 'n' -> "un cavalier"; else -> "un pion" }
+
+  private fun verifierPlacement(vue: Lecteur.Vue, b: CharArray) {
+    for (s in 0 until 64) {
+      val a = b[s]
+      if (a == '.') continue
+      val att = a.lowercaseChar()
+      val t = vue.typeSur(s)
+      if (t == ' ' || t == att || placementDit.contains(s)) {
+        placementVu.remove(s)
+        continue
+      }
+      val p = placementVu[s]
+      val n = if (p != null && p.first == t) p.second + 1 else 1
+      placementVu[s] = Pair(t, n)
+      if (n >= 3 && placementDit.size < 8) {
+        placementDit.add(s)
+        val case = "" + ('a' + s % 8) + (8 - s / 8)
+        noter("PLACEMENT : en $case je vois ${nomPiece(t)} au lieu de ${nomPiece(att)}")
+        parle("Attention : en $case, je vois ${nomPiece(t)} au lieu d'${nomPiece(att)}. Vérifie le placement.")
+      }
+    }
+  }
+
   fun nouvellePartie(blancs: Boolean) {
     viewModelScope.launch(Dispatchers.Default) {
+      placementVu.clear()
+      placementDit.clear()
       coups.clear()
       baseFen = null
       partieActive = true
@@ -837,11 +868,17 @@ class Jeu(app: Application) : AndroidViewModel(app) {
     var k = 0
     while (k < conf.size && k < coups.size && conf[k] == coups[k]) k++
     if (k == conf.size) return false // le suivi est en retard sur la partie : rien de nouveau
+    // le suivi ne doit qu'ajouter des coups à la partie (pas réécrire ce qui a été validé), et pas plus de 2 d'un coup
+    if (k < coups.size || conf.size - coups.size > 2) {
+      noter("RECALAGE refusé : le suivi réécrit la partie (commun=$k, partie=${coups.size}, suivi=${conf.size})")
+      return false
+    }
     // l'image actuelle doit coller nettement mieux avec la partie du suivi qu'avec la mienne (sinon le suivi s'est trompé)
     if (vue != null) {
       val m0 = moteur ?: return false
       val nouvel = try { vue.ecart(Partie.depuisFen(m0.etat(positionDe(conf))[0])) } catch (e: Exception) { 99 }
-      if (nouvel > 8 || nouvel >= actuel) {
+      val ajout = conf.size - coups.size
+      if (nouvel > 8 || nouvel >= actuel || (ajout >= 2 && nouvel > actuel - 2)) {
         noter("RECALAGE refusé : l'image ne colle pas (écart suivi=$nouvel, actuel=$actuel), suivi=${conf.takeLast(3)}")
         return false
       }
@@ -973,6 +1010,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
         verifDemandeeA = SystemClock.elapsedRealtime() + 600
         return
       }
+      if (!lectureVideo && coups.size <= 4 && actuel - extras <= 5) verifierPlacement(choix.vue, b)
       if (forceRelire) {
         relectures++
         if (relectures > 14) {
@@ -1133,7 +1171,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
         val delaiConf = SystemClock.elapsedRealtime() - coupEnAttenteA
         val voulu = if (actuel - extras >= 3) 3 else 2
         confirmeCoup++
-        if (confirmeCoup < voulu || delaiConf < 2000L) {
+        if (confirmeCoup < voulu || delaiConf < 1200L) {
           verifDemandeeA = SystemClock.elapsedRealtime() + 700
           statut("Coup probable : ${Partie.decrire(b, meilleur.coup)}. Je vérifie…")
           return

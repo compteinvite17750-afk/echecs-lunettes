@@ -206,6 +206,19 @@ public final class Lecteur {
             return res;
         }
 
+        /** Type (b k n p q r) de la pièce vue sur la case s (index FEN), ' ' s'il n'y en a pas. */
+        public char typeSur(int s) {
+            double cu = s % 8 + 0.5, cv = s / 8 + 0.5;
+            char res = ' ';
+            double dmin = 0.4;
+            for (int i = 0; i < n; i++) {
+                double du = u[i] - cu, dv = v[i] - cv;
+                double d = Math.sqrt(du * du + dv * dv);
+                if (d < dmin) { dmin = d; res = typ[i]; }
+            }
+            return res;
+        }
+
         /** {erreurs, somme des distances} entre ce qu'on voit et une position attendue (lettres FEN). */
         public double[] compare(char[] att) {
             int nAtt = 0;
