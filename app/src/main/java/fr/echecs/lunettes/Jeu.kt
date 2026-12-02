@@ -828,7 +828,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
   }
 
   /** La lecture normale ne comprend plus : si le suivi par hypothèses a une autre version de la partie, je la prends. */
-  private fun recalerSurSuiveur(): Boolean {
+  private fun recalerSurSuiveur(vue: Lecteur.Vue? = null, actuel: Int = 99): Boolean {
     val sv = suiveur ?: return false
     if (svFen != baseFen) return false
     val conf = ArrayList<String>(svBase)
@@ -837,6 +837,15 @@ class Jeu(app: Application) : AndroidViewModel(app) {
     var k = 0
     while (k < conf.size && k < coups.size && conf[k] == coups[k]) k++
     if (k == conf.size) return false // le suivi est en retard sur la partie : rien de nouveau
+    // l'image actuelle doit coller nettement mieux avec la partie du suivi qu'avec la mienne (sinon le suivi s'est trompé)
+    if (vue != null) {
+      val m0 = moteur ?: return false
+      val nouvel = try { vue.ecart(Partie.depuisFen(m0.etat(positionDe(conf))[0])) } catch (e: Exception) { 99 }
+      if (nouvel > 8 || nouvel >= actuel) {
+        noter("RECALAGE refusé : l'image ne colle pas (écart suivi=$nouvel, actuel=$actuel), suivi=${conf.takeLast(3)}")
+        return false
+      }
+    }
     noter("RECALAGE sur le suivi : ${conf.size} coups (avant : ${coups.size}), dernier : ${conf.takeLast(3)}")
     coups.clear()
     coups.addAll(conf)
@@ -1044,7 +1053,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
           val eAv = if (av != null) Partie.ecart(r.obs, av) else 99
           if (eAv - extras > 3 && actuel - extras > 3) {
             attenteVaine++
-            if (!lectureVideo && recalerSurSuiveur()) {
+            if (!lectureVideo && recalerSurSuiveur(choix.vue, actuel)) {
               attenteVaine = 0
               return
             }
@@ -1070,7 +1079,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
             incertain = 0
             return
           }
-          if (!lectureVideo && incertain >= 1 && recalerSurSuiveur()) {
+          if (!lectureVideo && incertain >= 1 && recalerSurSuiveur(choix.vue, actuel)) {
             incertain = 0
             return
           }
@@ -1083,8 +1092,10 @@ class Jeu(app: Application) : AndroidViewModel(app) {
             return
           }
           statut("Je ne reconnais pas le coup (essai $incertain).")
-          if (incertain == 4) parle("Je ne comprends pas le coup de l'adversaire. Vérifie que ses pièces sont bien dans leur case.")
-          if (incertain == 10) parle("Tape le coup de l'adversaire dans la case en bas de l'écran.")
+          // avec les lunettes, l'image est moins nette : je laisse plus d'essais avant de me plaindre
+          val plainte = if (telephone || lectureVideo) 4 else 10
+          if (incertain == plainte) parle("Je ne comprends pas le coup de l'adversaire. Vérifie que ses pièces sont bien dans leur case.")
+          if (incertain == plainte * 3) parle("Tape le coup de l'adversaire dans la case en bas de l'écran.")
           verifDemandeeA = SystemClock.elapsedRealtime() + 800
         } else if (petitEcart >= 6 && resynchroniser(choix.vue, meilleur.ecart, extras)) {
           // la photo ne change plus mais ne colle pas tout à fait avec la partie : je cherche ce qui s'est passé
