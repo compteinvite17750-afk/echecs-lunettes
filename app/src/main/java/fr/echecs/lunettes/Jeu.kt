@@ -70,6 +70,7 @@ data class EcranEtat(
     val partie: String = "",
     val details: String = "",
     val image: Bitmap? = null,
+    val apercuLunettes: Bitmap? = null,
     val enAnalyse: Boolean = false,
 )
 
@@ -1654,6 +1655,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
     sdkPret = true
     viewModelScope.launch {
       Wearables.registrationState.collect { st ->
+        noter("LUNETTES enregistrement : $st")
         _etat.update {
           it.copy(enregistrement = st.toString(), estEnregistre = st == RegistrationState.REGISTERED)
         }
@@ -1673,6 +1675,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
         statut("La caméra des lunettes n'est pas autorisée.")
         return@launch
       }
+      noter("LUNETTES permission caméra accordée, ouverture de la session")
       ouvrirSession()
     }
   }
@@ -1686,6 +1689,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
           }
           viewModelScope.launch {
             s.state.collect { st ->
+              noter("LUNETTES session : $st")
               _etat.update { it.copy(lunettes = st.toString()) }
               if (st == DeviceSessionState.STARTED && camera == null) ajouterCamera(s)
               if (st == DeviceSessionState.STOPPED) {
@@ -1707,7 +1711,10 @@ class Jeu(app: Application) : AndroidViewModel(app) {
           val st = cam.stream
           flux = st
           viewModelScope.launch(fileImages) { st.videoStream.collect { surImage(it) } }
-          viewModelScope.launch { st.state.collect { v -> _etat.update { it.copy(flux = v.toString()) } } }
+          viewModelScope.launch { st.state.collect { v -> noter("LUNETTES vidéo : $v"); _etat.update { it.copy(flux = v.toString()) } } }
+          // les lunettes prennent le relais : la caméra du téléphone (démarrée toute seule à l'ouverture) doit s'arrêter
+          if (telephone) arreterTelephone()
+          imagesLunettes = 0
           viewModelScope.launch { st.errorStream.collect { err -> statut("Vidéo : ${err.description}") } }
           st.start().onFailure { err, _ -> statut("Vidéo impossible : ${err.description}") }
           statut("Caméra des lunettes démarrée. Regarde l'échiquier.")
@@ -1719,14 +1726,32 @@ class Jeu(app: Application) : AndroidViewModel(app) {
     session?.stop()
   }
 
+  @Volatile private var imagesLunettes = 0
+  @Volatile private var dernierApercu = 0L
+
   private fun surImage(f: VideoFrame) {
+    imagesLunettes++
+    if (imagesLunettes == 1 || imagesLunettes % 100 == 0)
+      noter("LUNETTES image n°$imagesLunettes : ${f.width}x${f.height} compressée=${f.isCompressed} octets=${f.buffer.remaining()}")
     if (f.isCompressed) return
+    if (telephone) return // le téléphone filme encore : je ne mélange pas les deux caméras
     val w = f.width
     val h = f.height
     val buf = f.buffer.duplicate()
     if (w <= 0 || h <= 0 || buf.remaining() < w * h) return
     val y = ByteArray(w * h)
     buf.get(y, 0, w * h)
+    // petit aperçu de ce que voient les lunettes, une fois par seconde
+    val now = SystemClock.elapsedRealtime()
+    if (now - dernierApercu > 1000L) {
+      dernierApercu = now
+      try {
+        val ap = Detecteur.depuisY(y, w, h)
+        _etat.update { it.copy(apercuLunettes = ap) }
+      } catch (e: Exception) {
+        noter("LUNETTES aperçu impossible : ${e.message}")
+      }
+    }
     surY(y, w, h)
   }
 

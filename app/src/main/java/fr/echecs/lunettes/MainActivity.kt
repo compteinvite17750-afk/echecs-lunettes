@@ -194,6 +194,7 @@ fun Ecran(
     Text("Enregistrement : ${e.enregistrement.ifBlank { "—" }}")
     Text("Lunettes : ${e.lunettes}   Vidéo : ${e.flux.ifBlank { "—" }}")
     Text("Mouvement : %.1f".format(e.mouvement))
+    e.apercuLunettes?.let { Image(bitmap = it.asImageBitmap(), contentDescription = null, modifier = large.height(260.dp)) }
     if (!e.estEnregistre) Button(onClick = connecter, modifier = large) { Text("Connecter les lunettes (Meta AI)") }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
       Button(onClick = camera) { Text("Démarrer la caméra") }
