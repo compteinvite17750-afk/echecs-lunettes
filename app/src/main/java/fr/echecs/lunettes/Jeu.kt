@@ -967,6 +967,12 @@ class Jeu(app: Application) : AndroidViewModel(app) {
           "lecture : écart=$actuel meilleur=${meilleur.coup}(${meilleur.ecart}) marge=$marge fine=${Math.round(margeF * 10) / 10.0}" +
               " extras=$extras vues=${choix.vue.nbPieces()} attendues=$attendues attendMonCoup=$attendMonCoup coups=${coups.size} moi=$moi" +
               " | ms=${SystemClock.elapsedRealtime() - tDebA} modèle=${det.tpsOrt} prépa=${det.tpsPrep}")
+      // l'échiquier n'est pas (ou mal) dans l'image (tête tournée, main devant) : je ne conclus rien, j'attends
+      if (!lectureVideo && choix.vue.nbPieces() < attendues * 2 / 3) {
+        statut("Je ne vois pas bien l'échiquier. Regarde-le en entier.")
+        verifDemandeeA = SystemClock.elapsedRealtime() + 600
+        return
+      }
       if (forceRelire) {
         relectures++
         if (relectures > 14) {
