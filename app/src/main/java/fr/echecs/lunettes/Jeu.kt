@@ -886,6 +886,8 @@ class Jeu(app: Application) : AndroidViewModel(app) {
     return nouveau
   }
 
+  @Volatile private var tPlateauLu = 0L
+  @Volatile private var tConv = 0L
   private var retourK = 0
   private var retourN = 0
 
@@ -918,9 +920,12 @@ class Jeu(app: Application) : AndroidViewModel(app) {
     majPartie()
     val trait = m.etat(position())[0].split(" ")[1][0]
     if (trait == moi) {
-      proposer("Je m'étais trompé, je reprends. ", "Je m'étais trompé, je reprends. ")
+      // c'est de nouveau à moi : un de mes coups a été enlevé (tu ne l'avais pas joué)
+      proposer("")
     } else {
-      parle("Je m'étais trompé : ces coups n'ont pas été joués. J'attends le coup de l'adversaire.")
+      // le dernier coup de l'adversaire a été enlevé : il a remis sa pièce
+      parle("Coup adverse annulé.")
+      statut("Coup adverse annulé. J'attends son coup.")
     }
     return true
   }
@@ -1024,7 +1029,9 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       candidats.add(Partie.occupation(b))
       for (m1 in legaux) candidats.add(Partie.occupation(Partie.apres(b, m1)))
       val ordre = if (lectureVideo && rotVideoSure) listOf(rotMem) else listOf(rotMem) + listOf(0, 90, 180, 270).filter { it != rotMem }
+      val tPl0 = SystemClock.elapsedRealtime()
       val plateauImg = trouverPlateau(img, det)
+      tPlateauLu = SystemClock.elapsedRealtime() - tPl0
       if (plateauImg == null) {
         _etat.update { it.copy(image = Detecteur.dessine(img, null, null)) }
         statut("Je cherche l'échiquier…")
@@ -1053,6 +1060,8 @@ class Jeu(app: Application) : AndroidViewModel(app) {
         val q = minOf(act1, notes1[0].ecart)
         if (meil == null || q < meil.qualite) meil = Lecture(rot, im, px1, rc1, r1, act1, notes1, q, r0.obs, vue1)
         if (q <= 6) break
+        // partie en cours : l'orientation est connue, essayer les 3 autres coûte 3 analyses de plus pour rien
+        if (rot == rotMem && coups.size >= 2 && q <= 14) break
       }
       if (meil == null) {
         _etat.update { it.copy(image = Detecteur.dessine(img, null, null)) }
@@ -1084,7 +1093,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       noter(
           "lecture : écart=$actuel meilleur=${meilleur.coup}(${meilleur.ecart}) marge=$marge fine=${Math.round(margeF * 10) / 10.0}" +
               " extras=$extras vues=${choix.vue.nbPieces()} attendues=$attendues attendMonCoup=$attendMonCoup coups=${coups.size} moi=$moi" +
-              " | ms=${SystemClock.elapsedRealtime() - tDebA} modèle=${det.tpsOrt} prépa=${det.tpsPrep}")
+              " | ms=${SystemClock.elapsedRealtime() - tDebA} plateau=$tPlateauLu conv=$tConv modèle=${det.tpsOrt} prépa=${det.tpsPrep}")
       // l'échiquier n'est pas (ou mal) dans l'image (tête tournée, main devant) : je ne conclus rien, j'attends
       if (!lectureVideo && choix.vue.nbPieces() < attendues * 2 / 3) {
         statut("Je ne vois pas bien l'échiquier. Regarde-le en entier.")
@@ -1358,7 +1367,8 @@ class Jeu(app: Application) : AndroidViewModel(app) {
         for (i in 0 until 4) depl = Math.max(depl, Math.hypot(qs[i][0] - qa[i][0], qs[i][1] - qa[i][1]))
       }
       // simulation sur la vidéo des lunettes : dès que le plateau a bougé de plus de ~2 % de l'image depuis le dernier quadrillage trouvé, le suivi seul dérive trop (jusqu'à une demi-case) : je refais la recherche
-      if (depl < 0.02 && maintenant - dernierAncrage < 3000L) {
+      val (seuilDepl, ageMax) = if (telephone || lectureVideo) Pair(0.02, 3000L) else Pair(0.03, 2000L)
+      if (depl < seuilDepl && maintenant - dernierAncrage < ageMax) {
         plateauSur = qs
         plateauSurA = maintenant
         plateauVu = true
@@ -1374,7 +1384,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
           doubleArrayOf(0.0, img.height.toDouble()),
       )
       // en vidéo, quand le suivi tient le plateau, je saute cette première détection (lente) : les pieds ne servent qu'à guider la recherche
-      val pts = if (lectureVideo && qs != null && partieActive) emptyList() else (det.detecte(img, toute)?.pts ?: emptyList())
+      val pts = if ((lectureVideo || !telephone) && qs != null && partieActive) emptyList() else (det.detecte(img, toute)?.pts ?: emptyList())
       val s = g.w.toDouble() / img.width
       val pieds = ArrayList<DoubleArray>()
       for (p in pts) if (p.conf > 0.4) pieds.add(doubleArrayOf(p.x * s, p.y * s))
@@ -1920,9 +1930,9 @@ class Jeu(app: Application) : AndroidViewModel(app) {
             u = (d[n + ci].toInt() and 255) - 128
             v = (d[n + n / 4 + ci].toInt() and 255) - 128
           }
-          val rr = (yy + 1.402f * v).toInt().coerceIn(0, 255)
-          val gg = (yy - 0.344f * u - 0.714f * v).toInt().coerceIn(0, 255)
-          val bb = (yy + 1.772f * u).toInt().coerceIn(0, 255)
+          val rr = (yy + ((359 * v) shr 8)).coerceIn(0, 255)
+          val gg = (yy - ((88 * u + 183 * v) shr 8)).coerceIn(0, 255)
+          val bb = (yy + ((454 * u) shr 8)).coerceIn(0, 255)
           px[r * w + c] = (0xFF shl 24) or (rr shl 16) or (gg shl 8) or bb
         }
       }
@@ -2229,7 +2239,9 @@ class Jeu(app: Application) : AndroidViewModel(app) {
           if (y != null) {
             idImg = suivi.id()
             val c = dernierYuv
+            val tc0 = SystemClock.elapsedRealtime()
             img = (if (c != null) withContext(Dispatchers.Default) { yuvVersBitmap(c, dernierYuvW, dernierYuvH) } else null)
+            tConv = SystemClock.elapsedRealtime() - tc0
                 ?: Detecteur.depuisY(y, dernierYw, dernierYh)
           }
         }
