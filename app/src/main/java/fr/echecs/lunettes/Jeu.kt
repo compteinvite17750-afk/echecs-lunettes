@@ -2241,8 +2241,8 @@ class Jeu(app: Application) : AndroidViewModel(app) {
             val c = dernierYuv
             val tc0 = SystemClock.elapsedRealtime()
             img = (if (c != null) withContext(Dispatchers.Default) { yuvVersBitmap(c, dernierYuvW, dernierYuvH) } else null)
-            tConv = SystemClock.elapsedRealtime() - tc0
                 ?: Detecteur.depuisY(y, dernierYw, dernierYh)
+            tConv = SystemClock.elapsedRealtime() - tc0
           }
         }
         if (img == null) {
