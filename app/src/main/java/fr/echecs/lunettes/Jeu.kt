@@ -900,6 +900,8 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       val e = try { vue.ecart(Partie.depuisFen(m.etat(positionDe(pre))[0])) - extras } catch (x: Exception) { 99 }
       if (e < me) { me = e; mk = k }
     }
+    val attendu = try { Partie.depuisFen(m.etat(position())[0]).count { it != '.' } } catch (x: Exception) { 0 }
+    if (vue.nbPieces() < attendu - 2) { retourK = 0; return false } // main devant : j'attends
     if (mk == 0 || me > 4 || me > actuel - extras - 2) { retourK = 0; return false }
     if (retourK != mk) { retourK = mk; retourN = 1; return false }
     retourN++
@@ -949,6 +951,12 @@ class Jeu(app: Application) : AndroidViewModel(app) {
     // l'image actuelle doit coller nettement mieux avec la partie du suivi qu'avec la mienne (sinon le suivi s'est trompé)
     if (vue != null) {
       val m0 = moteur ?: return false
+      // une main sur l'échiquier cache des pièces : je ne valide rien tant qu'elle est là
+      val attendu = try { Partie.depuisFen(m0.etat(position())[0]).count { it != '.' } } catch (e: Exception) { 0 }
+      if (vue.nbPieces() < attendu - 2) {
+        noter("RECALAGE refusé : des pièces sont cachées (vues=${vue.nbPieces()}, attendues=$attendu)")
+        return false
+      }
       val nouvel = try { vue.ecart(Partie.depuisFen(m0.etat(positionDe(conf))[0])) } catch (e: Exception) { 99 }
       val ajout = conf.size - coups.size
       if (nouvel > 8 || nouvel >= actuel || (ajout >= 2 && nouvel > actuel - 2)) {
