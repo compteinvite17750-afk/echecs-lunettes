@@ -71,6 +71,7 @@ data class EcranEtat(
     val details: String = "",
     val image: Bitmap? = null,
     val apercuLunettes: Bitmap? = null,
+    val enregistre: Boolean = false,
     val enAnalyse: Boolean = false,
 )
 
@@ -1925,23 +1926,44 @@ class Jeu(app: Application) : AndroidViewModel(app) {
   @Volatile private var dernierYuvW = 0
   @Volatile private var dernierYuvH = 0
 
+  /** U et V entrelacés (NV12/NV21) ou en deux plans (I420) ? les voisins diffèrent plus s'ils sont entrelacés. */
+  private fun estEntrelace(d: ByteArray, w: Int, h: Int): Boolean {
+    val n = w * h
+    var d1 = 0L
+    var d2 = 0L
+    val lim = minOf(n / 2 - 4, 40000)
+    var i = 0
+    while (i < lim) {
+      val a = d[n + i].toInt() and 255
+      d1 += abs(a - (d[n + i + 1].toInt() and 255))
+      d2 += abs(a - (d[n + i + 2].toInt() and 255))
+      i += 2
+    }
+    return d1 > d2 * 3 / 2
+  }
+
+  // enregistrement de ce que voient les lunettes (pour rejouer la partie sur ordinateur)
+  private val enregistreur = Enregistreur(getApplication<Application>().contentResolver) { noter(it) }
+  @Volatile private var entrelaceVu = false
+
+  fun basculerEnregistrement() {
+    if (enregistreur.actif) {
+      enregistreur.arreter()
+      statut("Enregistrement arrêté. Les vidéos sont dans Téléchargements, dossier echecs-photos.")
+    } else {
+      enregistreur.demarrer()
+      statut("J'enregistre ce que voient les lunettes.")
+    }
+    _etat.update { it.copy(enregistre = enregistreur.actif) }
+    ecrireJournal()
+  }
+
   /** Image en couleur à partir d'une image vidéo des lunettes (YUV 4:2:0, plans séparés ou entrelacés). */
   private fun yuvVersBitmap(d: ByteArray, w: Int, h: Int): Bitmap? {
     try {
       val n = w * h
       if (w <= 0 || h <= 0 || d.size < n + n / 2) return null
-      // U et V entrelacés (NV12/NV21) ou en deux plans (I420) ? les voisins diffèrent plus s'ils sont entrelacés
-      var d1 = 0L
-      var d2 = 0L
-      val lim = minOf(n / 2 - 4, 40000)
-      var i = 0
-      while (i < lim) {
-        val a = d[n + i].toInt() and 255
-        d1 += abs(a - (d[n + i + 1].toInt() and 255))
-        d2 += abs(a - (d[n + i + 2].toInt() and 255))
-        i += 2
-      }
-      val entrelace = d1 > d2 * 3 / 2
+      val entrelace = estEntrelace(d, w, h)
       val px = IntArray(n)
       val cw = w / 2
       for (r in 0 until h) {
@@ -1987,6 +2009,10 @@ class Jeu(app: Application) : AndroidViewModel(app) {
     dernierYuv = tout
     dernierYuvW = w
     dernierYuvH = h
+    if (enregistreur.actif && tout.size >= w * h * 3 / 2) {
+      if (imagesLunettes % 50 == 1) entrelaceVu = estEntrelace(tout, w, h)
+      enregistreur.image(tout, w, h, entrelaceVu)
+    }
     // petit aperçu de ce que voient les lunettes, une fois par seconde
     val now = SystemClock.elapsedRealtime()
     if (now - dernierApercu > 1000L) {
