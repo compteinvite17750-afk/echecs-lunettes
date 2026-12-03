@@ -442,6 +442,33 @@ public final class Lattice {
         return new Res(px, r.v);
     }
 
+    /**
+     * Recherche rapide quand on connaît à peu près la place du plateau (image d'avant) : au lieu d'essayer des
+     * milliers d'hypothèses, on part du plateau d'avant et on le recale sur les croisements de cette image.
+     * Retourne null si ça ne colle pas (il faut alors faire la recherche complète).
+     */
+    public static Res suivre(Coins.Gris g, double[][] avant) {
+        if (avant == null || avant.length != 4) return null;
+        double[][] P = selles(g, Math.max(1.2, 2.0 * g.w / 1000.0));
+        int n = P.length;
+        if (n < 12) return null;
+        double[][] A = {{-4, -4}, {4, -4}, {4, 4}, {-4, 4}};
+        double[] H0 = ajuste(A, avant, new int[]{0, 1, 2, 3});
+        if (H0 == null) return null;
+        Pousse ps = pousse(P, H0, 0.25, 5, 9);
+        if (ps == null) return null;
+        double bestSc = -1e18, bestV = 0;
+        double[][] bestQ = null;
+        for (int[] w : fenetres(ps.r, ps.ok)) {
+            if (!sain(ps.H, w[1], w[2], g.w, g.h)) continue;
+            double[][] qw = coinsDe(ps.H, w[1], w[2]);
+            double sc = w[0] + bonusAvant(qw, avant);
+            if (sc > bestSc) { bestSc = sc; bestV = w[0]; bestQ = qw; }
+        }
+        if (bestQ == null) return null;
+        return new Res(bestQ, bestV);
+    }
+
     private static Res trouve(Coins.Gris g, List<double[]> pieds, double[][] avant, double sig) {
         double[][] P = selles(g, sig);
         int n = P.length;

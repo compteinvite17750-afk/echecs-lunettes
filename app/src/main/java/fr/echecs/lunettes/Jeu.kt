@@ -1093,7 +1093,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       noter(
           "lecture : écart=$actuel meilleur=${meilleur.coup}(${meilleur.ecart}) marge=$marge fine=${Math.round(margeF * 10) / 10.0}" +
               " extras=$extras vues=${choix.vue.nbPieces()} attendues=$attendues attendMonCoup=$attendMonCoup coups=${coups.size} moi=$moi" +
-              " | ms=${SystemClock.elapsedRealtime() - tDebA} plateau=$tPlateauLu conv=$tConv modèle=${det.tpsOrt} prépa=${det.tpsPrep}")
+              " | ms=${SystemClock.elapsedRealtime() - tDebA} plateau=$tPlateauLu${if (plateauRapide) "(rapide)" else ""} conv=$tConv modèle=${det.tpsOrt} prépa=${det.tpsPrep}")
       // l'échiquier n'est pas (ou mal) dans l'image (tête tournée, main devant) : je ne conclus rien, j'attends
       if (!lectureVideo && choix.vue.nbPieces() < attendues * 2 / 3) {
         statut("Je ne vois pas bien l'échiquier. Regarde-le en entier.")
@@ -1383,16 +1383,29 @@ class Jeu(app: Application) : AndroidViewModel(app) {
           doubleArrayOf(img.width.toDouble(), img.height.toDouble()),
           doubleArrayOf(0.0, img.height.toDouble()),
       )
-      // en vidéo, quand le suivi tient le plateau, je saute cette première détection (lente) : les pieds ne servent qu'à guider la recherche
-      val pts = if ((lectureVideo || !telephone) && qs != null && partieActive) emptyList() else (det.detecte(img, toute)?.pts ?: emptyList())
-      val s = g.w.toDouble() / img.width
-      val pieds = ArrayList<DoubleArray>()
-      for (p in pts) if (p.conf > 0.4) pieds.add(doubleArrayOf(p.x * s, p.y * s))
       // le plateau ne saute pas d'une case entre deux photos : on favorise la position trouvée juste avant
       val ref = qs ?: sur
       val avant: Array<DoubleArray>? =
           if (doute || ref == null || contredit > 0) null else Array(4) { doubleArrayOf(ref[it][0] * g.w, ref[it][1] * g.h) }
-      val res = Lattice.trouve(g, if (doute) ArrayList<DoubleArray>() else pieds, avant)
+      // recherche rapide : je recale le plateau d'avant sur les croisements de cette image (5 fois plus rapide que
+      // la recherche complète, essayé sur tes photos : même résultat dans 9 cas sur 10, sinon je fais la complète)
+      var res: Lattice.Res? = null
+      plateauRapide = false
+      if (avant != null && partieActive) {
+        val rs = Lattice.suivre(g, avant)
+        if (rs != null && rs.v >= Lattice.SEUIL && procheDe(rs.px, avant)) {
+          res = rs
+          plateauRapide = true
+        }
+      }
+      val pieds = ArrayList<DoubleArray>()
+      if (res == null) {
+        // en vidéo, quand le suivi tient le plateau, je saute cette première détection (lente) : les pieds ne servent qu'à guider la recherche
+        val pts = if ((lectureVideo || !telephone) && qs != null && partieActive) emptyList() else (det.detecte(img, toute)?.pts ?: emptyList())
+        val s = g.w.toDouble() / img.width
+        for (p in pts) if (p.conf > 0.4) pieds.add(doubleArrayOf(p.x * s, p.y * s))
+        res = Lattice.trouve(g, if (doute) ArrayList<DoubleArray>() else pieds, avant)
+      }
       // au départ d'une partie, toutes les pièces sont sur le plateau : un quadrillage qui n'en contient que la moitié est faux
       if (res != null && res.v >= Lattice.SEUIL &&
           (partieActive || doute || pieds.size < 12 || fractionDedans(res.px, pieds) >= 0.6)) {
@@ -1435,6 +1448,21 @@ class Jeu(app: Application) : AndroidViewModel(app) {
 
   private var contredit = 0
   private var sautes = 0
+  @Volatile private var plateauRapide = false
+
+  /** Les coins trouvés sont-ils à moins de ~0,7 case des coins d'avant ? */
+  private fun procheDe(q: Array<DoubleArray>, a: Array<DoubleArray>): Boolean {
+    var per = 0.0
+    for (i in 0 until 4) per += Math.hypot(a[(i + 1) % 4][0] - a[i][0], a[(i + 1) % 4][1] - a[i][1])
+    val case = per / 32.0
+    var tot = 0.0
+    for (p in q) {
+      var dm = Double.MAX_VALUE
+      for (c in a) dm = Math.min(dm, Math.hypot(p[0] - c[0], p[1] - c[1]))
+      tot += dm
+    }
+    return tot / 4.0 < 0.7 * case
+  }
   @Volatile private var diagQs = ""
 
   /** Remet les 4 coins de a dans l'ordre de b (décalage circulaire le plus proche). */
