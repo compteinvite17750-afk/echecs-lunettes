@@ -400,6 +400,8 @@ class Jeu(app: Application) : AndroidViewModel(app) {
   @Volatile private var placementAlerte = false
   private var placementBon = 0
   @Volatile private var placementBloqueDepuis = 0L
+  private var departVerifs = 0
+  private var annonceApresPlacement: (() -> Unit)? = null
   @Volatile private var placementRappelA = 0L
 
   private fun nomPiece(t: Char): String =
@@ -436,6 +438,9 @@ class Jeu(app: Application) : AndroidViewModel(app) {
         noter("PLACEMENT : corrigé")
         placementBloqueDepuis = 0L
         parleSansCouper("C'est bon, les pièces sont bien placées.", 3000L)
+        val suite = annonceApresPlacement
+        annonceApresPlacement = null
+        if (suite != null) suite()
       }
     }
     for (k in paires) {
@@ -467,6 +472,8 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       placementVu.clear()
       placementDit.clear()
       placementAlerte = false
+      annonceApresPlacement = null
+      departVerifs = 0
       coups.clear()
       baseFen = null
       partieActive = true
@@ -1346,6 +1353,9 @@ class Jeu(app: Application) : AndroidViewModel(app) {
           noter("PLACEMENT : alerte levée au bout de 90 s")
           placementAlerte = false
           placementBloqueDepuis = 0L
+          val suite = annonceApresPlacement
+          annonceApresPlacement = null
+          if (suite != null) suite()
         } else {
           statut("Pièces mal placées : remets-les bien en place avant de continuer.")
           if (t - placementRappelA > 14_000L) {
@@ -1875,14 +1885,23 @@ class Jeu(app: Application) : AndroidViewModel(app) {
         }
         baseFen = null
         coups.clear()
-        placementVu.clear()
-        placementDit.clear()
-        placementAlerte = false
+        if (departVerifs == 0) {
+          placementVu.clear()
+          placementDit.clear()
+          placementAlerte = false
+        }
         // première lecture des pièces échangées (cavalier à la place du fou, etc.)
         try {
           val dep = Partie.depuisFen(Lecteur.FEN_DEPART)
           verifierPlacement(Detecteur.vue(r0.pts, pxR), if (eW <= eB) dep else Lecteur.tourne180(dep))
         } catch (x: Exception) {}
+        // un doute sur le placement : je regarde encore quelques images AVANT d'annoncer la partie
+        if (!placementAlerte && placementVu.isNotEmpty() && departVerifs < 5) {
+          departVerifs++
+          statut("Je vérifie que les pièces sont bien placées…")
+          return
+        }
+        departVerifs = 0
         rotMem = rotOk
         coinsSauves = rcOk.coins
         partieActive = true
@@ -1894,11 +1913,17 @@ class Jeu(app: Application) : AndroidViewModel(app) {
         sauver()
         majPartie()
         avertirInversion(r0.pts, pxR)
-        if (moi == 'w') proposer("Nouvelle partie reconnue. ", "Nouvelle partie. ")
-        else {
-          statut("Nouvelle partie reconnue : tu as les noirs. J'attends le coup des blancs.")
-          parle("Nouvelle partie. Tu as les noirs. J'attends le coup des blancs.")
+        val annonce: () -> Unit = {
+          if (moi == 'w') proposer("Nouvelle partie reconnue. ", "Nouvelle partie. ")
+          else {
+            statut("Nouvelle partie reconnue : tu as les noirs. J'attends le coup des blancs.")
+            parle("Nouvelle partie. Tu as les noirs. J'attends le coup des blancs.")
+          }
         }
+        if (placementAlerte) {
+          // pièces mal placées : d'abord l'alerte, puis "C'est bon" une fois corrigé, et seulement ensuite le premier coup
+          annonceApresPlacement = annonce
+        } else annonce()
         return
       }
     }
@@ -2213,7 +2238,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
   }
 
   private fun ajouterCamera(s: DeviceSession) {
-    s.addCamera(StreamConfiguration(videoQuality = VideoQuality.HIGH, frameRate = 15))
+    s.addCamera(StreamConfiguration(videoQuality = VideoQuality.HIGH, frameRate = 7))
         .onSuccess { cam ->
           camera = cam
           val st = cam.stream
