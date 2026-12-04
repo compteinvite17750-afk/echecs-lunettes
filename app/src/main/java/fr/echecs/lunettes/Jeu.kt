@@ -2182,7 +2182,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
   }
 
   private fun ajouterCamera(s: DeviceSession) {
-    s.addCamera(StreamConfiguration(videoQuality = VideoQuality.HIGH, frameRate = 30))
+    s.addCamera(StreamConfiguration(videoQuality = VideoQuality.HIGH, frameRate = 15))
         .onSuccess { cam ->
           camera = cam
           val st = cam.stream

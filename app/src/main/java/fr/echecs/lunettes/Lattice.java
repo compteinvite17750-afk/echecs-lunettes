@@ -420,8 +420,40 @@ public final class Lattice {
         return aligne(g, r, avant);
     }
 
+    /** Image réduite de moitié (moyenne de 2x2). */
+    static Coins.Gris reduit(Coins.Gris g) {
+        int w = g.w / 2, h = g.h / 2;
+        float[] p = new float[w * h];
+        for (int y = 0; y < h; y++) {
+            int i0 = 2 * y * g.w;
+            for (int x = 0; x < w; x++) {
+                int i = i0 + 2 * x;
+                p[y * w + x] = 0.25f * (g.p[i] + g.p[i + 1] + g.p[i + g.w] + g.p[i + g.w + 1]);
+            }
+        }
+        return new Coins.Gris(w, h, p);
+    }
+
+    private static double[][] demi(double[][] q) {
+        if (q == null) return null;
+        double[][] r = new double[q.length][];
+        for (int i = 0; i < q.length; i++) r[i] = new double[] {q[i][0] / 2, q[i][1] / 2};
+        return r;
+    }
+
+    private static Res double_(Res r) {
+        if (r == null || r.px == null) return r;
+        double[][] px = new double[r.px.length][];
+        for (int i = 0; i < px.length; i++) px[i] = new double[] {r.px[i][0] * 2, r.px[i][1] * 2};
+        return new Res(px, r.v);
+    }
+
     /** Contrôle final sur l'image (voir Alignement) : remet le quadrillage à la bonne case et au pixel près. */
+    /** Contrôle d'alignement désactivé : sur la partie de 12:08 il provoquait de faux coups (essais de la v91/v92). */
+    static final boolean ALIGNE = false;
+
     static Res aligne(Coins.Gris g, Res r, double[][] avant) {
+        if (!ALIGNE) return r;
         Alignement.Out o = Alignement.corrige(g, r == null ? null : r.px, avant);
         if (o == null) return r;
         // on ne remplace le résultat du repérage que si l'image donne nettement raison à la correction
