@@ -2012,14 +2012,31 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       try {
         val suivi = m.etat(position())[0].substringBefore(' ').count { it.isLetter() }
         val vues = lu.count { it != '.' }
-        if (vues < suivi - 1) {
+        if (vues < suivi - 3) {
           statut("Je ne vois pas toutes les pièces (certaines sont cachées). Je réessaie.")
           return false
         }
       } catch (e: Exception) {
       }
     }
-    return adopter(lu, moi, "Je me suis recalé sur l'échiquier. ")
+    // les types de pièces lus de loin (fou, cavalier, tour…) changent d'une image à l'autre : je garde ceux de la partie
+    // quand la couleur de la case n'a pas changé, et je ne prends la lecture que là où ce qu'on voit est différent
+    var fusion = lu
+    if (m != null && (coups.isNotEmpty() || baseFen != null)) {
+      try {
+        val att = Partie.depuisFen(m.etat(position())[0])
+        val f = lu.copyOf()
+        for (i in 0 until 64) {
+          val l = lu[i]
+          if (l == '.') continue
+          val a0 = att[i]
+          if (a0 != '.' && Character.isUpperCase(a0) == Character.isUpperCase(l)) f[i] = a0
+        }
+        fusion = f
+      } catch (e: Exception) {
+      }
+    }
+    return adopter(fusion, moi, "Je me suis recalé sur l'échiquier. ")
   }
 
   /** Adopte une position lue sur l'échiquier (2 lectures identiques de suite) et donne mon coup. */
