@@ -190,8 +190,14 @@ public final class Partie {
         String cv = parle ? caseParlee(vers) : nomCase(vers);
         String t = maj(article(p)) + " en " + cd + ", ";
         if (prise) {
-            String cible = enPassant ? "le pion" : article(b[vers]);
-            t += "prend " + cible + " en " + (enPassant ? cv + ", en passant" : cv);
+            if (enPassant) {
+                // prise en passant : le pion pris n'est PAS sur la case d'arrivée, il est à côté de ton pion
+                int pris = (de / 8) * 8 + vers % 8;
+                String cp = parle ? caseParlee(pris) : nomCase(pris);
+                t += "prend en passant le pion en " + cp + ", et arrive en " + cv;
+            } else {
+                t += "prend " + article(b[vers]) + " en " + cv;
+            }
         } else {
             t += "va en " + cv;
         }

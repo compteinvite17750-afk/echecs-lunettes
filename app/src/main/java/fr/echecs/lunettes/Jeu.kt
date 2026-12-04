@@ -562,6 +562,13 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       return true
     }
     val legaux = m.coupsLegaux(pos)
+    if (legaux.isEmpty() && baseFen != null) {
+      // la position vient d'une lecture de l'échiquier (pas d'une partie suivie coup par coup) : elle peut être fausse,
+      // je ne déclare donc pas la partie terminée
+      parle(prefixe + "Je ne trouve plus de coup possible, mais je ne suis pas sûre de la position. Vérifie le plateau, ou lance une nouvelle partie.")
+      statut("Position douteuse : aucun coup possible. Vérifie le plateau.")
+      return true
+    }
     if (legaux.isEmpty()) {
       val echec = m.etat(pos)[1] == "1"
       parle(prefixe + if (echec) "Échec et mat. La partie est finie." else "Pat. Match nul.")
@@ -590,17 +597,20 @@ class Jeu(app: Application) : AndroidViewModel(app) {
     coups.add(coup)
     attendMonCoupPour = coups.size
     dernierConseil = coup
+    dernierConseilA = SystemClock.elapsedRealtime()
     sauver()
     val pos2 = position()
     val fini = m.coupsLegaux(pos2).isEmpty()
     val echec = m.etat(pos2)[1] == "1"
-    if (fini) {
+    val douteux = fini && baseFen != null
+    if (fini && !douteux) {
       partieActive = false
       autoReprise = false
       estimerNiveau()
     }
     val suite =
         when {
+          douteux -> " Ça ressemble à un mat, mais ma lecture du plateau n'est pas sûre : vérifie."
           fini && echec -> " Échec et mat, tu as gagné !"
           fini -> " Pat, match nul."
           echec -> " Échec."
@@ -936,6 +946,8 @@ class Jeu(app: Application) : AndroidViewModel(app) {
   private fun verifierMonAutreCoup(vue: Lecteur.Vue, actuel: Int, extras: Int): Boolean {
     val m = moteur ?: return false
     if (coups.isEmpty()) return false
+    // je viens à peine de te donner ce coup : tu n'as pas eu le temps d'en jouer un autre (c'est la lecture qui flotte)
+    if (SystemClock.elapsedRealtime() - dernierConseilA < 4000L) return false
     val prop = coups.last()
     val avant = coups.subList(0, coups.size - 1).toList()
     val posAv = positionDe(avant)
@@ -1115,6 +1127,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
   /** Nombre de coups juste après mon dernier conseil (pour savoir si le dernier coup est un conseil pas encore vérifié). */
   private var attendMonCoupPour = -1
   private var dernierConseil = ""
+  @Volatile private var dernierConseilA = 0L
   private var retourN = 0
 
   /** L'image colle nettement mieux avec la partie d'il y a 1 à 4 coups : ces coups n'ont pas eu lieu, je les enlève. */
