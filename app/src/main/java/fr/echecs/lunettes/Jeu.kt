@@ -109,9 +109,12 @@ class Jeu(app: Application) : AndroidViewModel(app) {
   private val nomJournal = "echecs-journal-" + java.text.SimpleDateFormat("yyyyMMdd-HHmm", Locale.FRANCE).format(java.util.Date()) + ".txt"
   @Volatile private var journalUri: Uri? = null // le même fichier pendant toute la durée de l'appli (sinon Android en crée un nouveau à chaque écriture)
 
+  /** Heure affichée dans le journal (remplacée par l'heure simulée quand on rejoue une séance sur ordinateur). */
+  internal var heureJournal: () -> Long = { System.currentTimeMillis() }
+
   private fun noter(s: String) {
     try {
-      val h = java.text.SimpleDateFormat("HH:mm:ss", Locale.FRANCE).format(java.util.Date())
+      val h = java.text.SimpleDateFormat("HH:mm:ss", Locale.FRANCE).format(java.util.Date(heureJournal()))
       synchronized(journal) {
         journal.add("$h $s")
         while (journal.size > 12000) journal.removeAt(0)
@@ -236,6 +239,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
   private val occupe = AtomicBoolean(false)
   private var coupEnAttente: String? = null
   private var confirmeCoup = 0
+  private var contreCoup = 0 // lectures qui montrent la position d'avant pendant qu'un coup est en attente
   private var incertain = 0
   private var attendMonCoup = false
   private var occAvant: IntArray? = null
@@ -402,7 +406,13 @@ class Jeu(app: Application) : AndroidViewModel(app) {
         if (vu[s1] == a2.lowercaseChar() && vu[s2] == a1.lowercaseChar()) paires.add(s1 * 64 + s2)
       }
     }
-    for (k in placementVu.keys.toList()) if (!paires.contains(k)) placementVu.remove(k)
+    // une lecture où ces deux cases sont vues avec leur bon type efface peu à peu le soupçon ; une lecture floue (main, tête qui bouge) ne compte pas
+    for (k in placementVu.keys.toList()) {
+      if (paires.contains(k)) continue
+      val n = (placementVu[k]?.second ?: 0) - 1
+      if (n <= 0) placementVu.remove(k) else placementVu[k] = Pair(' ', n)
+    }
+    if (paires.isNotEmpty()) noter("PLACEMENT ? " + paires.joinToString(" ") { "" + ('a' + (it / 64) % 8) + (8 - (it / 64) / 8) + "-" + ('a' + (it % 64) % 8) + (8 - (it % 64) / 8) + "x" + ((placementVu[it]?.second ?: 0) + 1) })
     if (placementAlerte) {
       placementBon = if (paires.isEmpty()) placementBon + 1 else 0
       if (placementBon >= 3) {
@@ -418,7 +428,8 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       if (placementDit.contains(k)) continue
       val n = (placementVu[k]?.second ?: 0) + 1
       placementVu[k] = Pair(' ', n)
-      if (n >= 4) {
+      // au tout début (pièces qu'on vient de poser) deux lectures suffisent ; ensuite trois
+      if (n >= (if (coups.size <= 1) 2 else 3)) {
         val s1 = k / 64
         val s2 = k % 64
         val camp = if (b[s1].isUpperCase()) -1 else -2 // une seule alerte par camp
@@ -554,6 +565,8 @@ class Jeu(app: Application) : AndroidViewModel(app) {
     attendMonCoup = true
     attenteVaine = 0
     coups.add(coup)
+    attendMonCoupPour = coups.size
+    dernierConseil = coup
     sauver()
     val pos2 = position()
     val fini = m.coupsLegaux(pos2).isEmpty()
@@ -889,7 +902,177 @@ class Jeu(app: Application) : AndroidViewModel(app) {
 
   @Volatile private var tPlateauLu = 0L
   @Volatile private var tConv = 0L
+  // ---------------- tu as joué un autre coup que celui que je t'ai donné ----------------
+  private var autreCoupVu: String? = null
+  private var autreCoupN = 0
+
+  /**
+   * Le dernier coup de la partie est celui que je t'ai conseillé, mais l'échiquier montre que tu as joué un
+   * autre coup : je le reconnais (2 lectures concordantes) et je le prends à la place.
+   */
+  private fun verifierMonAutreCoup(vue: Lecteur.Vue, actuel: Int, extras: Int): Boolean {
+    val m = moteur ?: return false
+    if (coups.isEmpty()) return false
+    val prop = coups.last()
+    val avant = coups.subList(0, coups.size - 1).toList()
+    val posAv = positionDe(avant)
+    val eAv = m.etat(posAv)
+    if (eAv[0].split(" ")[1][0] != moi) return false // le dernier coup n'est pas le mien
+    val bAv = Partie.depuisFen(eAv[0])
+    var meil: String? = null
+    var eMeil = 99
+    var eSecond = 99
+    for (mv in m.coupsLegaux(posAv)) {
+      if (mv == prop) continue
+      val e = vue.ecart(Partie.apres(bAv, mv)) - extras
+      if (e < eMeil) { eSecond = eMeil; eMeil = e; meil = mv } else if (e < eSecond) eSecond = e
+    }
+    val eSans = vue.ecart(bAv) - extras // tu n'as encore rien joué
+    if (meil == null || eMeil > 2 || eMeil > actuel - extras - 2 || eMeil > eSans - 2 || eSecond - eMeil < 1) {
+      autreCoupN = 0
+      autreCoupVu = null
+      return false
+    }
+    autreCoupN = if (autreCoupVu == meil) autreCoupN + 1 else 1
+    autreCoupVu = meil
+    noter("AUTRE COUP vu : $meil au lieu de $prop (${autreCoupN}e lecture, écart=$eMeil)")
+    if (autreCoupN < 2) {
+      verifDemandeeA = SystemClock.elapsedRealtime() + 300
+      return true
+    }
+    autreCoupN = 0
+    autreCoupVu = null
+    coups[coups.size - 1] = meil
+    attendMonCoup = false
+    coupEnAttente = null
+    incertain = 0
+    attenteVaine = 0
+    dernierePropA = SystemClock.elapsedRealtime()
+    noter("TON COUP JOUE : $meil au lieu de $prop")
+    sauver()
+    majPartie()
+    parle("Tu as joué : ${Partie.dire(bAv, meil)}.", "Tu as joué : ${Partie.decrire(bAv, meil)}.")
+    statut("Tu as joué : ${Partie.decrire(bAv, meil)}. J'attends l'adversaire.")
+    return true
+  }
+
+  // ---------------- l'adversaire a joué ET toi aussi, avant que je l'aie annoncé ----------------
+  private var deuxCoupsVu: String? = null
+  private var deuxCoupsN = 0
+
+  /** Cherche un coup de l'adversaire suivi d'un coup à moi qui expliquent nettement l'image (2 lectures). */
+  private fun verifierDeuxCoups(vue: Lecteur.Vue, fen: String, actuel: Int, extras: Int): Boolean {
+    if (fen.split(" ")[1][0] == moi) return false
+    val e0 = Echiquier.depuisFen(fen)
+    var meil: String? = null
+    var eMeil = 99
+    var eSecond = 99
+    for (x in e0.coups()) {
+      val e1 = e0.jouer(x)
+      for (y in e1.coups()) {
+        val ec = vue.ecart(e1.jouer(y).b) - extras
+        if (ec < eMeil) { eSecond = eMeil; eMeil = ec; meil = "$x $y" } else if (ec < eSecond) eSecond = ec
+      }
+    }
+    if (meil == null || eMeil > 1 || eMeil > actuel - extras - 3 || eSecond - eMeil < 2) {
+      deuxCoupsN = 0
+      deuxCoupsVu = null
+      return false
+    }
+    deuxCoupsN = if (deuxCoupsVu == meil) deuxCoupsN + 1 else 1
+    deuxCoupsVu = meil
+    noter("DEUX COUPS vus : $meil (${deuxCoupsN}e lecture, écart=$eMeil)")
+    if (deuxCoupsN < 2) {
+      verifDemandeeA = SystemClock.elapsedRealtime() + 300
+      return true
+    }
+    deuxCoupsN = 0
+    deuxCoupsVu = null
+    val (x, y) = meil.split(" ")
+    val b0 = e0.b
+    val b1 = e0.jouer(x).b
+    coups.add(x)
+    coups.add(y)
+    attendMonCoup = false
+    coupEnAttente = null
+    incertain = 0
+    attenteVaine = 0
+    dernierePropA = SystemClock.elapsedRealtime()
+    noter("DEUX COUPS acceptés : adversaire $x, toi $y")
+    sauver()
+    majPartie()
+    parle("Adversaire : ${Partie.dire(b0, x)}.|Tu as joué : ${Partie.dire(b1, y)}.", "Adversaire : ${Partie.decrire(b0, x)}. Tu as joué : ${Partie.decrire(b1, y)}.")
+    statut("Tu as joué : ${Partie.decrire(b1, y)}. J'attends l'adversaire.")
+    return true
+  }
+
+  // ---------------- coup non autorisé ----------------
+  @Volatile private var coupInterditVu: String? = null // dernier déplacement interdit vu (ex. "h7h4")
+  private var coupInterditN = 0
+  private var coupInterditDit: String? = null // déjà annoncé (on ne le répète pas)
+
+  private fun nomCase(k: Int): String = "" + ('a' + k % 8) + (8 - k / 8)
+
+  /**
+   * L'adversaire a déplacé une pièce d'une case vers une autre, mais ce déplacement n'est pas permis
+   * (pion qui avance de 3 cases, coup qui laisse son roi en échec…) : je le dis et j'attends qu'il la remette.
+   * Retourne true si c'est le cas (alors il ne faut pas se plaindre de « coup incompris »).
+   */
+  private fun verifierInterdit(obs: IntArray, b: CharArray, legaux: List<String>, trait: Char, echec: Boolean, vues: Int, attendues: Int): Boolean {
+    val att = Partie.occupation(b)
+    val c = if (trait == 'w') 1 else 2
+    val parties = ArrayList<Int>()
+    val arrivees = ArrayList<Int>()
+    var autres = 0
+    for (k in 0 until 64) {
+      if (att[k] == obs[k]) continue
+      when {
+        att[k] == c && obs[k] == 0 -> parties.add(k)
+        obs[k] == c && att[k] != c -> arrivees.add(k)
+        obs[k] == 0 -> {} // pièce de l'autre camp pas vue (bord de l'image, main) : ça ne change rien au coup
+        else -> autres++
+      }
+    }
+    // une main sur l'échiquier ou une lecture brouillée : je ne conclus rien
+    val net = parties.size == 1 && arrivees.size == 1 && autres <= 1 && vues >= attendues - 2
+    if (!net) {
+      coupInterditN = 0
+      coupInterditVu = null
+      return false
+    }
+    val coup = nomCase(parties[0]) + nomCase(arrivees[0])
+    if (legaux.any { it.startsWith(coup) }) {
+      coupInterditVu = null
+      return false
+    }
+    coupInterditN = if (coupInterditVu == coup) coupInterditN + 1 else 1
+    coupInterditVu = coup
+    noter("INTERDIT vu : $coup (${coupInterditN}e lecture)")
+    if (coupInterditN < 2) {
+      verifDemandeeA = SystemClock.elapsedRealtime() + 300
+      return true
+    }
+    if (coupInterditDit != coup) {
+      coupInterditDit = coup
+      val piece = b[parties[0]].lowercaseChar()
+      val nom = nomPiece(piece).let { if (it.startsWith("une")) "la " + it.substringAfter(' ') else "le " + it.substringAfter(' ') }
+      val remets = if (piece == 'q' || piece == 'r') "Remets-la" else "Remets-le"
+      val raison = if (echec) " Le roi est en échec." else ""
+      noter("NON AUTORISE : $coup")
+      parle(
+          "Coup non autorisé.|${Partie.maj(nom)} en ${Partie.caseParlee(parties[0])} ne peut pas aller en ${Partie.caseParlee(arrivees[0])}.$raison|$remets à sa place.",
+          "Coup non autorisé : $nom en ${nomCase(parties[0])} ne peut pas aller en ${nomCase(arrivees[0])}.$raison $remets à sa place.")
+    }
+    statut("Coup non autorisé (${coup}). J'attends que la pièce soit remise.")
+    incertain = 0
+    verifDemandeeA = SystemClock.elapsedRealtime() + 500
+    return true
+  }
+
   private var retourK = 0
+  /** Nombre de coups juste après mon dernier conseil (pour savoir si le dernier coup est un conseil pas encore vérifié). */
+  private var attendMonCoupPour = -1
+  private var dernierConseil = ""
   private var retourN = 0
 
   /** L'image colle nettement mieux avec la partie d'il y a 1 à 4 coups : ces coups n'ont pas eu lieu, je les enlève. */
@@ -911,6 +1094,18 @@ class Jeu(app: Application) : AndroidViewModel(app) {
     if (retourN < 2) return false // vu deux fois de suite avant d'agir
     retourK = 0
     val enleves = coups.takeLast(mk)
+    val traitAvant = try { m.etat(positionDe(coups.subList(0, coups.size - mk).toList()))[0].split(" ")[1][0] } catch (x: Exception) { ' ' }
+    if (mk == 1 && traitAvant == moi && attendMonCoupPour == coups.size && coups.last() == dernierConseil) {
+      // c'est seulement le coup que je viens de te conseiller, pas encore joué (ou joué puis remis) :
+      // je le garde et je ne le répète pas, j'attends simplement que tu le joues
+      attendMonCoup = true
+      coupEnAttente = null
+      incertain = 0
+      attenteVaine = 0
+      noter("RETOUR : mon conseil ${enleves} pas encore joué, j'attends (écart=$me, actuel=$actuel)")
+      statut("J'attends que tu joues ton coup.")
+      return true
+    }
     repeat(mk) { coups.removeAt(coups.size - 1) }
     attendMonCoup = false
     coupEnAttente = null
@@ -921,8 +1116,8 @@ class Jeu(app: Application) : AndroidViewModel(app) {
     majPartie()
     val trait = m.etat(position())[0].split(" ")[1][0]
     if (trait == moi) {
-      // c'est de nouveau à moi : un de mes coups a été enlevé (tu ne l'avais pas joué)
-      proposer("")
+      // c'est de nouveau à moi : un de mes coups a été enlevé (tu ne l'avais pas joué, ou tu l'as repris)
+      if (mk == 1) proposer("Coup annulé. ", "Coup annulé.|") else proposer("")
     } else {
       // le dernier coup de l'adversaire a été enlevé : il a remis sa pièce
       parle("Coup adverse annulé.")
@@ -1101,7 +1296,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
         verifDemandeeA = SystemClock.elapsedRealtime() + 600
         return
       }
-      if (!lectureVideo && coups.size <= 4 && actuel - extras <= 5) verifierPlacement(choix.vue, b)
+      if (!lectureVideo && coups.size <= 4 && actuel - extras <= 5 && choix.vue.nbPieces() >= attendues - 2) verifierPlacement(choix.vue, b)
       if (forceRelire) {
         relectures++
         if (relectures > 14) {
@@ -1175,13 +1370,39 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       }
       // le coup de l'adversaire « colle » à peine (2 cases ou plus qui ne vont pas) : peut-être que TU n'as pas joué le coup que je t'avais conseillé
       // (par exemple le même cavalier, mais en prenant une pièce) ; je regarde si un autre coup de toi + sa réponse explique bien mieux la photo
+      if (!lectureVideo && meilleur.ecart - extras >= 2 && verifierInterdit(r.obs, b, legaux, trait, e[1] == "1", choix.vue.nbPieces(), attendues)) return
+      // je viens de dire « coup non autorisé » : tant que la pièce est encore vue sur la case interdite,
+      // je n'accepte pas un coup permis de la même pièce vers une case voisine (lecture trop proche)
+      val interdit = coupInterditDit
+      if (!lectureVideo && interdit != null && plausible && meilleur.coup.startsWith(interdit.substring(0, 2)) &&
+          r.obs[Partie.caseDe(interdit.substring(2, 4))] == (if (trait == 'w') 1 else 2)) {
+        statut("Coup non autorisé (${interdit}). J'attends que la pièce soit remise.")
+        verifDemandeeA = SystemClock.elapsedRealtime() + 300
+        return
+      }
       if (!lectureVideo && plausible && meilleur.ecart - extras >= 2 && resynchroniser(choix.vue, meilleur.ecart, extras)) {
         noter("RESYNCHRO avant acceptation : ecart=${meilleur.ecart} extras=$extras coups=${coups.takeLast(3)}")
         return
       }
       if (!plausible) {
-        // en vidéo, un coup en attente survit à une mauvaise image (main devant) pendant 10 s
-        if (!lectureVideo || SystemClock.elapsedRealtime() - coupEnAttenteA > 10000L) coupEnAttente = null
+        if (lectureVideo) {
+          // en vidéo, un coup en attente survit à une mauvaise image (main devant) pendant 10 s
+          if (SystemClock.elapsedRealtime() - coupEnAttenteA > 10000L) coupEnAttente = null
+        } else if (verifierMonAutreCoup(choix.vue, actuel, extras)) {
+          return
+        } else if (actuel - extras >= 3 && verifierDeuxCoups(choix.vue, e[0], actuel, extras)) {
+          return
+        } else if (coupEnAttente != null) {
+          // une lecture ratée (main, reflet, pièce mal vue) n'annule pas le coup en attente : seules deux lectures
+          // qui montrent nettement la position d'avant (pièce remise, fausse alerte) l'annulent
+          if (actuel - extras <= 1 && choix.vue.nbPieces() >= attendues - 1) {
+            contreCoup++
+            if (contreCoup >= 2) {
+              coupEnAttente = null
+              contreCoup = 0
+            }
+          }
+        }
         if (attendMonCoup) {
           // On attend que le joueur joue son coup : on ne se plaint pas pendant qu'il joue.
           val av = occAvant
@@ -1207,6 +1428,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
             return
           }
         }
+        if (!lectureVideo && verifierInterdit(r.obs, b, legaux, trait, e[1] == "1", choix.vue.nbPieces(), attendues)) return
         if (actuel - extras >= 2) petitEcart++ else petitEcart = 0
         if (actuel - extras >= 4) {
           incertain++
@@ -1242,6 +1464,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
           incertain = 0
         } else {
           incertain = 0
+          coupInterditDit = null
           statut("Pas de nouveau coup. J'attends l'adversaire.")
         }
         return
@@ -1257,24 +1480,28 @@ class Jeu(app: Application) : AndroidViewModel(app) {
         coupEnAttente = meilleur.coup
         coupEnAttenteA = SystemClock.elapsedRealtime()
         confirmeCoup = 0
+        contreCoup = 0
         statut("Coup probable : ${Partie.decrire(b, meilleur.coup)}. Je vérifie…")
-        verifDemandeeA = SystemClock.elapsedRealtime() + 800
+        verifDemandeeA = SystemClock.elapsedRealtime() + 300
         return
       }
       if (!fort && !lectureVideo) {
         // coup peu net : la main de l'adversaire est peut-être encore sur la pièce -> je laisse passer du temps et des lectures concordantes
         val delaiConf = SystemClock.elapsedRealtime() - coupEnAttenteA
-        val voulu = if (actuel - extras >= 3) 3 else 2
+        val voulu = if (meilleur.ecart - extras >= 3) 3 else 2
         // une main posée sur l'échiquier cache des pièces : tant qu'il en manque, je ne valide pas
         val mainDessus = choix.vue.nbPieces() < attendues - 2
         if (!mainDessus) confirmeCoup++
-        if (mainDessus || confirmeCoup < voulu || delaiConf < 1200L) {
-          verifDemandeeA = SystemClock.elapsedRealtime() + 700
+        // lecture nette (toutes les pièces vues, le coup colle presque parfaitement) : moins d'attente
+        val net = choix.vue.nbPieces() >= attendues - 1 && meilleur.ecart - extras <= 1
+        if (mainDessus || confirmeCoup < voulu || delaiConf < (if (net) 700L else 1200L)) {
+          verifDemandeeA = SystemClock.elapsedRealtime() + 300
           statut("Coup probable : ${Partie.decrire(b, meilleur.coup)}. Je vérifie…")
           return
         }
       }
       coupEnAttente = null
+      coupInterditDit = null
       val phrase = Partie.decrire(b, meilleur.coup)
       noter("ADVERSAIRE accepté : ${meilleur.coup} (écart=$actuel, marge=$marge, fort=$fort, récent=$recent)")
       coups.add(meilleur.coup)
@@ -1565,13 +1792,31 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       val eB = Partie.ecart(o, occDepartInv)
       cas.add(Cas(rot, rc1, pxR, Detecteur.Resultat(o, r0.nbPieces, r0.pts)))
       if (minOf(eW, eB) <= 3) {
-        // nouvelle partie : les pièces sont en position de départ
+        // nouvelle partie : les pièces sont en position de départ.
+        // Le côté de l'échiquier le plus proche de la caméra (bas de l'image) est le mien : avec le plateau lu
+        // « à l'envers » (rotation 180), c'est la même lecture qu'à l'endroit mais avec l'autre couleur. Je la
+        // ramène à l'endroit, sinon je croirais que tu as les noirs alors que tu as les blancs (ou l'inverse).
         _etat.update { it.copy(image = Detecteur.dessine(im, pxR, o)) }
+        var rotOk = rot
+        var rcOk = rc1
         moi = if (eW <= eB) 'w' else 'b'
+        if (rot == 180) {
+          rotOk = 0
+          rcOk = coinsPour(plateauImg, img, 0)
+          moi = if (moi == 'w') 'b' else 'w'
+        }
         baseFen = null
         coups.clear()
-        rotMem = rot
-        coinsSauves = rc1.coins
+        placementVu.clear()
+        placementDit.clear()
+        placementAlerte = false
+        // première lecture des pièces échangées (cavalier à la place du fou, etc.)
+        try {
+          val dep = Partie.depuisFen(Lecteur.FEN_DEPART)
+          verifierPlacement(Detecteur.vue(r0.pts, pxR), if (eW <= eB) dep else Lecteur.tourne180(dep))
+        } catch (x: Exception) {}
+        rotMem = rotOk
+        coinsSauves = rcOk.coins
         partieActive = true
         autoReprise = true
         attendMonCoup = false
@@ -2059,7 +2304,9 @@ class Jeu(app: Application) : AndroidViewModel(app) {
     // téléphone tenu à la main ou lunettes sur la tête : l'image bouge tout le temps, je regarde souvent
     val periodique = maintenant - derniereCapture > (if (maintenant - dernierMouvement > 3000L) 2500L else 600L)
     // Téléphone tenu à la main : l'image ne se calme jamais, on regarde quand même de temps en temps.
-    val force = !calme && maintenant - derniereCapture > 500L
+    // un coup est en cours de vérification : je relis vite pour l'annoncer sans traîner
+    val presse = coupEnAttente != null || coupInterditVu != null
+    val force = !calme && maintenant - derniereCapture > (if (presse) 150L else 500L)
     if (((calme && (aBouge || verif || periodique)) || force) && partieEnCours()) {
       aBouge = false
       verifDemandeeA = 0

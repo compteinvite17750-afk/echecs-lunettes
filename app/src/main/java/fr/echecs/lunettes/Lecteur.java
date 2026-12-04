@@ -233,7 +233,9 @@ public final class Lecteur {
                     double d = Math.sqrt(du * du + dv * dv);
                     if (d > RAYON) continue;
                     // une couleur mal lue (ombre, soleil) coûte 1 erreur au lieu de 2 (une absente + une en trop)
-                    double mal = c != col[i] ? 2 : (Character.toLowerCase(a) == typ[i] ? 0 : 1);
+                    // le type (fou, cavalier…) est souvent mal reconnu de loin (lunettes) : il ne compte presque pas,
+                    // la présence et la couleur suffisent à reconnaître un coup
+                    double mal = c != col[i] ? 2 : (Character.toLowerCase(a) == typ[i] ? 0 : 0.2);
                     paires.add(new double[]{d + 0.4 * mal, i, s, mal, d});
                 }
             }

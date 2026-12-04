@@ -11,14 +11,15 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.zip.Deflater
-import java.util.zip.GZIPOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 /**
  * Enregistre SANS AUCUNE PERTE les images exactement telles que l'appli les reçoit des lunettes (octets YUV
  * d'origine, juste "zippés" comme un .zip : on retrouve chaque pixel à l'identique), pour rejouer la partie
  * sur ordinateur. Un nouveau fichier dès qu'il atteint ~28 Mo (pour pouvoir l'envoyer).
  *
- * Format de chaque fichier (.yuvz = gzip) : "ECHL" puis, pour chaque image :
+ * Chaque fichier est un vrai .zip (envoyable partout) contenant images.ech : "ECHL" puis, pour chaque image :
  *   int largeur, int hauteur, byte entrelacé (1/0), long temps (ms depuis le début), int taille, octets YUV.
  */
 class Enregistreur(private val res: ContentResolver, private val noter: (String) -> Unit) {
@@ -95,10 +96,10 @@ class Enregistreur(private val res: ContentResolver, private val noter: (String)
 
   private fun ouvrir() {
     numero++
-    val nom = "$base-${"%02d".format(numero)}.yuvz"
+    val nom = "$base-${"%02d".format(numero)}.zip"
     val cv = ContentValues()
     cv.put(MediaStore.MediaColumns.DISPLAY_NAME, nom)
-    cv.put(MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream")
+    cv.put(MediaStore.MediaColumns.MIME_TYPE, "application/zip")
     cv.put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/echecs-photos")
     val uri = res.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv) ?: throw IllegalStateException("fichier impossible")
     val o = res.openOutputStream(uri) ?: throw IllegalStateException("fichier impossible")
@@ -106,10 +107,10 @@ class Enregistreur(private val res: ContentResolver, private val noter: (String)
     val c = CompteOctets(o)
     compte = c
     // compression rapide (niveau 1) : sans perte, et légère pour le téléphone
-    val gz = object : GZIPOutputStream(c, 1 shl 16) {
-      init { def.setLevel(Deflater.BEST_SPEED) }
-    }
-    val s = DataOutputStream(gz.buffered(1 shl 16))
+    val z = ZipOutputStream(c.buffered(1 shl 16))
+    z.setLevel(Deflater.BEST_SPEED)
+    z.putNextEntry(ZipEntry("images.ech"))
+    val s = DataOutputStream(z.buffered(1 shl 16))
     s.writeBytes("ECHL")
     sortie = s
     nbImages = 0

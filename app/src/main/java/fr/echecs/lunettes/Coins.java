@@ -89,6 +89,12 @@ public final class Coins {
         double[] h = new double[9];
         for (int i = 0; i < 8; i++) h[i] = a[i][8] / a[i][i];
         h[8] = 1;
+        // Le signe d'une homographie est libre : on le choisit pour que le dénominateur soit positif sur le
+        // quadrilatère de départ. Sinon, quand l'horizon passe dans l'image (lunettes qui regardent devant),
+        // le dénominateur devient négatif sur l'échiquier et toutes les pièces sont rejetées (z <= 0).
+        double cx = 0, cy = 0;
+        for (int i = 0; i < 4; i++) { cx += src[i][0] / 4; cy += src[i][1] / 4; }
+        if (h[6] * cx + h[7] * cy + h[8] < 0) for (int i = 0; i < 9; i++) h[i] = -h[i];
         return h;
     }
 
