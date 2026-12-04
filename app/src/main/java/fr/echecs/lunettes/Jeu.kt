@@ -345,6 +345,14 @@ class Jeu(app: Application) : AndroidViewModel(app) {
   private var dernierDit = ""
 
   /** dit = ce qui est prononcé ("|" = petite pause), ecran = ce qui est écrit. */
+  /** Tant que cette heure n'est pas passée, une phrase importante (alerte de placement) est en cours : les suivantes attendent leur tour au lieu de la couper. */
+  @Volatile private var voixProtegeeJusqua = 0L
+
+  private fun parleSansCouper(dit: String, dureeMs: Long = 4500L) {
+    parle(dit)
+    voixProtegeeJusqua = SystemClock.elapsedRealtime() + dureeMs
+  }
+
   private fun parle(dit: String, ecran: String = dit.replace("|", " ")) {
     dernierDit = dit
     noter("PAROLE : $ecran")
@@ -354,7 +362,8 @@ class Jeu(app: Application) : AndroidViewModel(app) {
     val parts = dit.split("|").map { it.trim() }.filter { it.isNotEmpty() }
     parts.forEachIndexed { i, s ->
       if (i > 0) t.playSilentUtterance(700, TextToSpeech.QUEUE_ADD, "pause$i")
-      t.speak(s, if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, "phrase$i")
+      val couper = i == 0 && SystemClock.elapsedRealtime() >= voixProtegeeJusqua
+      t.speak(s, if (couper) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, "phrase$i")
     }
   }
 
@@ -390,6 +399,8 @@ class Jeu(app: Application) : AndroidViewModel(app) {
   private val placementDit = HashSet<Int>()
   @Volatile private var placementAlerte = false
   private var placementBon = 0
+  @Volatile private var placementBloqueDepuis = 0L
+  @Volatile private var placementRappelA = 0L
 
   private fun nomPiece(t: Char): String =
       when (t) { 'k' -> "un roi"; 'q' -> "une dame"; 'r' -> "une tour"; 'b' -> "un fou"; 'n' -> "un cavalier"; else -> "un pion" }
@@ -423,7 +434,8 @@ class Jeu(app: Application) : AndroidViewModel(app) {
         placementDit.clear()
         incertain = 0
         noter("PLACEMENT : corrigé")
-        parle("C'est bon, les pièces sont bien placées.")
+        placementBloqueDepuis = 0L
+        parleSansCouper("C'est bon, les pièces sont bien placées.", 3000L)
       }
     }
     for (k in paires) {
@@ -443,7 +455,9 @@ class Jeu(app: Application) : AndroidViewModel(app) {
         val c1 = "" + ('a' + s1 % 8) + (8 - s1 / 8)
         val c2 = "" + ('a' + s2 % 8) + (8 - s2 / 8)
         noter("PLACEMENT : pièces échangées en $c1 et $c2")
-        parle("Attention : des pièces mal placées ont été repérées chez les ${if (camp == -1) "blancs" else "noirs"}.")
+        placementBloqueDepuis = SystemClock.elapsedRealtime()
+        placementRappelA = placementBloqueDepuis
+        parleSansCouper("Attention : des pièces mal placées ont été repérées chez les ${if (camp == -1) "blancs" else "noirs"}.")
       }
     }
   }
@@ -1325,6 +1339,23 @@ class Jeu(app: Application) : AndroidViewModel(app) {
         return
       }
       if (!lectureVideo && coups.size <= 4 && actuel - extras <= 5 && choix.vue.nbPieces() >= attendues - 2) verifierPlacement(choix.vue, b)
+      if (!lectureVideo && placementAlerte && coups.size <= 4) {
+        val t = SystemClock.elapsedRealtime()
+        if (t - placementBloqueDepuis > 90_000L) {
+          // filet de sécurité : si l'alerte était une erreur de lecture, je ne bloque pas la partie pour toujours
+          noter("PLACEMENT : alerte levée au bout de 90 s")
+          placementAlerte = false
+          placementBloqueDepuis = 0L
+        } else {
+          statut("Pièces mal placées : remets-les bien en place avant de continuer.")
+          if (t - placementRappelA > 14_000L) {
+            placementRappelA = t
+            parleSansCouper("Remets d'abord les pièces bien en place avant de commencer la partie.", 5000L)
+          }
+          verifDemandeeA = SystemClock.elapsedRealtime() + 600
+          return
+        }
+      }
       if (forceRelire) {
         relectures++
         if (relectures > 14) {
