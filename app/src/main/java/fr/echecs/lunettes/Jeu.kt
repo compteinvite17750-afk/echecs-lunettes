@@ -239,6 +239,8 @@ class Jeu(app: Application) : AndroidViewModel(app) {
   private val occupe = AtomicBoolean(false)
   private var coupEnAttente: String? = null
   private var confirmeCoup = 0
+  private val histoMeil = ArrayList<Triple<Long, String, Int>>()
+  private var histoNb = -1
   private var contreCoup = 0 // lectures qui montrent la position d'avant pendant qu'un coup est en attente
   private var incertain = 0
   private var attendMonCoup = false
@@ -1290,6 +1292,13 @@ class Jeu(app: Application) : AndroidViewModel(app) {
           "lecture : écart=$actuel meilleur=${meilleur.coup}(${meilleur.ecart}) marge=$marge fine=${Math.round(margeF * 10) / 10.0}" +
               " extras=$extras vues=${choix.vue.nbPieces()} attendues=$attendues attendMonCoup=$attendMonCoup coups=${coups.size} moi=$moi" +
               " | ms=${SystemClock.elapsedRealtime() - tDebA} plateau=$tPlateauLu${if (plateauRapide) "(rapide)" else ""} conv=$tConv modèle=${det.tpsOrt} prépa=${det.tpsPrep}")
+      // historique des meilleurs coups lus (pour repérer deux coups qui se disputent la même lecture)
+      if (histoNb != coups.size) { histoMeil.clear(); histoNb = coups.size }
+      run {
+        val tH = SystemClock.elapsedRealtime()
+        histoMeil.add(Triple(tH, meilleur.coup, meilleur.ecart - extras))
+        while (histoMeil.size > 14 || (histoMeil.isNotEmpty() && tH - histoMeil[0].first > 9000L)) histoMeil.removeAt(0)
+      }
       // l'échiquier n'est pas (ou mal) dans l'image (tête tournée, main devant) : je ne conclus rien, j'attends
       if (!lectureVideo && choix.vue.nbPieces() < attendues * 2 / 3) {
         statut("Je ne vois pas bien l'échiquier. Regarde-le en entier.")
@@ -1491,10 +1500,17 @@ class Jeu(app: Application) : AndroidViewModel(app) {
         val voulu = if (meilleur.ecart - extras >= 3) 3 else 2
         // une main posée sur l'échiquier cache des pièces : tant qu'il en manque, je ne valide pas
         val mainDessus = choix.vue.nbPieces() < attendues - 2
-        if (!mainDessus) confirmeCoup++
+        // un autre coup revient aussi souvent comme meilleur choix (ex. la dame a bougé mais un pion semble avoir bougé aussi) : j'attends que ça se décante
+        val monEc = meilleur.ecart - extras
+        val rivaux = histoMeil.filter { it.second != meilleur.coup && it.third <= monEc + 1 }.groupBy { it.second }.mapValues { it.value.size }
+        val rivalN = rivaux.values.maxOrNull() ?: 0
+        val monN = histoMeil.count { it.second == meilleur.coup }
+        val ambigu = rivalN >= 2 && !(delaiConf > 6000L && monN >= 2 * rivalN)
+        if (ambigu) noter("AMBIGU : ${meilleur.coup} (x$monN) contre ${rivaux.maxByOrNull { it.value }?.key} (x$rivalN), j'attends")
+        if (!mainDessus && !ambigu) confirmeCoup++
         // lecture nette (toutes les pièces vues, le coup colle presque parfaitement) : moins d'attente
         val net = choix.vue.nbPieces() >= attendues - 1 && meilleur.ecart - extras <= 1
-        if (mainDessus || confirmeCoup < voulu || delaiConf < (if (net) 700L else 1200L)) {
+        if (mainDessus || ambigu || confirmeCoup < voulu || delaiConf < (if (net) 700L else 1200L)) {
           verifDemandeeA = SystemClock.elapsedRealtime() + 300
           statut("Coup probable : ${Partie.decrire(b, meilleur.coup)}. Je vérifie…")
           return
@@ -2153,7 +2169,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
           val st = cam.stream
           flux = st
           viewModelScope.launch(fileImages) { st.videoStream.collect { surImage(it) } }
-          viewModelScope.launch { st.state.collect { v -> noter("LUNETTES vidéo : $v"); _etat.update { it.copy(flux = v.toString()) } } }
+          viewModelScope.launch { st.state.collect { v -> noter("LUNETTES vidéo : $v"); _etat.update { it.copy(flux = v.toString()) }; surEtatVideo(v.toString()) } }
           // les lunettes prennent le relais : la caméra du téléphone (démarrée toute seule à l'ouverture) doit s'arrêter
           if (telephone) arreterTelephone()
           imagesLunettes = 0
@@ -2162,6 +2178,26 @@ class Jeu(app: Application) : AndroidViewModel(app) {
           statut("Caméra des lunettes démarrée. Regarde l'échiquier.")
         }
         .onFailure { err, _ -> statut("Caméra impossible : ${err.description}") }
+  }
+
+  @Volatile private var videoCoupeeA = 0L
+
+  /** La vidéo des lunettes se coupe parfois 2-3 s puis repart seule : après la reprise, je repars de zéro sur ce que je vois. */
+  private fun surEtatVideo(v: String) {
+    val now = SystemClock.elapsedRealtime()
+    if (v.contains("STOPPED") && session != null) { videoCoupeeA = now; return }
+    if (v.contains("STREAMING") && videoCoupeeA > 0L) {
+      noter("LUNETTES vidéo reprise après ${now - videoCoupeeA} ms : je relis l'échiquier calmement")
+      videoCoupeeA = 0L
+      coupEnAttente = null
+      confirmeCoup = 0
+      contreCoup = 0
+      histoMeil.clear()
+      precedent = null
+      suivi.reset()
+      dernierMouvement = now
+      aBouge = true
+    }
   }
 
   fun arreterCamera() {
@@ -2318,11 +2354,14 @@ class Jeu(app: Application) : AndroidViewModel(app) {
 
   // ---------------- caméra du téléphone ----------------
   fun demarrerTelephone(owner: LifecycleOwner, vue: PreviewView) {
+    // les lunettes filment déjà : la caméra du téléphone ne doit surtout pas repartir (sinon elle ferait ignorer les lunettes)
+    if (flux != null) { noter("caméra du téléphone non démarrée : les lunettes filment déjà"); return }
     val ctx = getApplication<Application>()
     val futur = ProcessCameraProvider.getInstance(ctx)
     futur.addListener(
         {
           try {
+            if (flux != null) return@addListener
             val prov = futur.get()
             fournisseur = prov
             val apercu = Preview.Builder().build().also { it.setSurfaceProvider(vue.surfaceProvider) }

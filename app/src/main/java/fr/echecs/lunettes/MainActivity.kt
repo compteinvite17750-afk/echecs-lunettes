@@ -205,6 +205,8 @@ fun Ecran(
       Button(onClick = camera) { Text("Démarrer la caméra") }
       OutlinedButton(onClick = { jeu.arreterCamera() }) { Text("Arrêter") }
     }
+    Spacer(Modifier.height(24.dp))
+    OutlinedButton(onClick = enregistrer, modifier = large) { Text(if (e.enregistre) "Arrêter l'enregistrement" else "Enregistrer pour Claude (partie normale)") }
 
     HorizontalDivider()
     Text("1 bis. Caméra du téléphone (sans lunettes)", fontWeight = FontWeight.Bold)

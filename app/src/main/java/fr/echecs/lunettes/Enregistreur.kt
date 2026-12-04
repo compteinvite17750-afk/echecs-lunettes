@@ -15,7 +15,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 /**
- * Enregistre SANS AUCUNE PERTE les images exactement telles que l'appli les reçoit des lunettes (octets YUV
+ * Enregistre SANS AUCUNE PERTE les images (une sur trois) exactement telles que l'appli les reçoit des lunettes (octets YUV
  * d'origine, juste "zippés" comme un .zip : on retrouve chaque pixel à l'identique), pour rejouer la partie
  * sur ordinateur. Un nouveau fichier dès qu'il atteint ~28 Mo (pour pouvoir l'envoyer).
  *
@@ -23,7 +23,9 @@ import java.util.zip.ZipOutputStream
  *   int largeur, int hauteur, byte entrelacé (1/0), long temps (ms depuis le début), int taille, octets YUV.
  */
 class Enregistreur(private val res: ContentResolver, private val noter: (String) -> Unit) {
-  private val fil = Executors.newSingleThreadExecutor()
+  // fil de très basse priorité : l'enregistrement ne doit jamais ralentir l'analyse de la partie
+  private val fil = Executors.newSingleThreadExecutor { r -> Thread(r, "enregistreur").apply { priority = Thread.MIN_PRIORITY } }
+  private var rang = 0
   @Volatile var actif = false
     private set
   @Volatile private var occupe = false
@@ -66,6 +68,8 @@ class Enregistreur(private val res: ContentResolver, private val noter: (String)
   /** Appelé à chaque image des lunettes. Si l'écriture précédente n'est pas finie, l'image est sautée (et comptée). */
   fun image(d: ByteArray, w: Int, h: Int, entrelace: Boolean) {
     if (!actif) return
+    // une image sur trois seulement (environ 2 par seconde) : assez pour rejouer une partie, assez léger pour jouer en même temps
+    if (rang++ % 3 != 0) return
     if (occupe) { sautees++; return }
     occupe = true
     val copie = d.copyOf()
