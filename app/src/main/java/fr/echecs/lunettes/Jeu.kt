@@ -192,6 +192,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
   private var baseFen: String? = null // position de départ si la partie a été reprise en cours de route
   private var partieActive = false // true quand l'application suit une partie
   private var autoReprise = true // false après une fin de partie, jusqu'à ce qu'on revoie une position de départ
+  @Volatile private var relectureForcee = false // bouton « Relire le plateau » : on reprend l'échiquier tel qu'il est
   private var lectureVue: String? = null // dernière lecture complète (il en faut 2 identiques)
 
   private class Lecture(
@@ -467,8 +468,26 @@ class Jeu(app: Application) : AndroidViewModel(app) {
     }
   }
 
+  /** Bouton « Relire le plateau » : même après un échec et mat (ou une erreur), on relit l'échiquier et on continue. */
+  fun relireLePlateau() {
+    viewModelScope.launch(Dispatchers.Default) {
+      relectureForcee = true
+      autoReprise = true
+      partieActive = false
+      attendMonCoup = false
+      coupEnAttente = null
+      incertain = 0
+      lectureVue = null
+      annonceApresPlacement = null
+      departVerifs = 0
+      statut("Je relis tout l'échiquier…")
+      parle("Je relis le plateau.")
+    }
+  }
+
   fun nouvellePartie(blancs: Boolean) {
     viewModelScope.launch(Dispatchers.Default) {
+      relectureForcee = false
       placementVu.clear()
       placementDit.clear()
       placementAlerte = false
@@ -1965,7 +1984,8 @@ class Jeu(app: Application) : AndroidViewModel(app) {
           val o = Detecteur.observer(c.r.pts, pxT) ?: continue
           val ec = Partie.ecart(o, cands[0])
           val ne = Partie.classe(b, legaux, o)[0].ecart
-          if (minOf(ec, ne) <= 4) {
+          if (minOf(ec, ne) <= (if (relectureForcee) 8 else 4)) {
+            relectureForcee = false
             rotMem = c.rot
             coinsSauves = c.rc.coins
             partieActive = true
@@ -1986,12 +2006,35 @@ class Jeu(app: Application) : AndroidViewModel(app) {
     var joueur = 'w'
     var rotChoisie = 0
     var rcChoisi: Coins.Resultat? = null
+    // relecture forcée : les types lus de loin (roi/dame/fou…) se trompent souvent, je garde ceux de la dernière position
+    // connue quand la couleur de la case est la même
+    var ref: CharArray? = null
+    if (relectureForcee && (coups.isNotEmpty() || baseFen != null)) {
+      try {
+        ref = Partie.depuisFen(m.etat(position())[0])
+      } catch (e: Exception) {
+      }
+    }
     for (c in cas) {
       val lu = Detecteur.lire(c.r.pts, c.px)
       for (inverse in listOf(false, true)) {
-        val plateau = if (inverse) Lecteur.tourne180(lu) else lu
+        val p0 = if (inverse) Lecteur.tourne180(lu) else lu
+        var plateau = p0
+        var accord = 0
+        if (ref != null) {
+          val f = p0.copyOf()
+          for (i in 0 until 64) {
+            val a0 = ref[i]
+            if (p0[i] == '.') continue
+            if (a0 != '.' && Character.isUpperCase(a0) == Character.isUpperCase(p0[i])) {
+              f[i] = a0
+              accord++
+            } else accord--
+          }
+          plateau = f
+        }
         if (!Lecteur.valide(plateau)) continue
-        val sc = Lecteur.scoreOrientation(plateau)
+        val sc = if (ref != null) accord else Lecteur.scoreOrientation(plateau)
         if (sc > meilleurScore) {
           meilleurScore = sc
           meilleurPlateau = plateau
@@ -2067,6 +2110,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       return false
     }
     lectureVue = null
+    relectureForcee = false
     val ancienneBase = baseFen
     val anciensCoups = ArrayList(coups)
     baseFen = fen

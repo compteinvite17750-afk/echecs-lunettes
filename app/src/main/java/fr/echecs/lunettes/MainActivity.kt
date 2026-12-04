@@ -233,6 +233,9 @@ fun Ecran(
     OutlinedButton(onClick = { jeu.annuler() }, modifier = large) {
       Text("Annuler le dernier coup adverse")
     }
+    OutlinedButton(onClick = { jeu.relireLePlateau() }, modifier = large) {
+      Text("Relire le plateau (reprendre comme il est)")
+    }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
       OutlinedTextField(
           value = saisie,
