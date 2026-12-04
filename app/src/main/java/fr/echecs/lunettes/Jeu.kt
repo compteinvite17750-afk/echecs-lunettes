@@ -1526,6 +1526,8 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       Log.e(TAG, "analyse", ex)
       statut("ERREUR analyse : ${ex.message}")
     } finally {
+      val dureeA = SystemClock.elapsedRealtime() - tDebA
+      if (dureeA > 2500L) noter("ANALYSE lente : $dureeA ms (partieActive=$partieActive)")
       _etat.update { it.copy(enAnalyse = false) }
     }
   }

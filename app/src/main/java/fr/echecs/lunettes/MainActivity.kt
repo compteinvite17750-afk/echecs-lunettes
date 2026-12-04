@@ -201,7 +201,6 @@ fun Ecran(
     e.apercuLunettes?.let { Image(bitmap = it.asImageBitmap(), contentDescription = null, modifier = large.height(260.dp)) }
     if (!e.estEnregistre) Button(onClick = connecter, modifier = large) { Text("Connecter les lunettes (Meta AI)") }
     OutlinedButton(onClick = majLunettes, modifier = large) { Text("Mettre à jour les lunettes pour l'appli (Meta AI)") }
-    Button(onClick = enregistrer, modifier = large) { Text(if (e.enregistre) "Arrêter l'enregistrement" else "Enregistrer pour Claude") }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
       Button(onClick = camera) { Text("Démarrer la caméra") }
       OutlinedButton(onClick = { jeu.arreterCamera() }) { Text("Arrêter") }
