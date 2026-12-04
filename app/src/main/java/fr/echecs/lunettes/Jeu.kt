@@ -2182,7 +2182,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
   }
 
   private fun ajouterCamera(s: DeviceSession) {
-    s.addCamera(StreamConfiguration(videoQuality = VideoQuality.HIGH, frameRate = 7))
+    s.addCamera(StreamConfiguration(videoQuality = VideoQuality.HIGH, frameRate = 30))
         .onSuccess { cam ->
           camera = cam
           val st = cam.stream
@@ -2192,6 +2192,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
           // les lunettes prennent le relais : la caméra du téléphone (démarrée toute seule à l'ouverture) doit s'arrêter
           if (telephone) arreterTelephone()
           imagesLunettes = 0
+          debutFlux = System.currentTimeMillis()
           viewModelScope.launch { st.errorStream.collect { err -> statut("Vidéo : ${err.description}") } }
           st.start().onFailure { err, _ -> statut("Vidéo impossible : ${err.description}") }
           statut("Caméra des lunettes démarrée. Regarde l'échiquier.")
@@ -2224,6 +2225,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
   }
 
   @Volatile private var imagesLunettes = 0
+  @Volatile private var debutFlux = 0L
   @Volatile private var dernierYuv: ByteArray? = null
   @Volatile private var dernierYuvW = 0
   @Volatile private var dernierYuvH = 0
@@ -2298,7 +2300,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
   private fun surImage(f: VideoFrame) {
     imagesLunettes++
     if (imagesLunettes == 1 || imagesLunettes % 100 == 0)
-      noter("LUNETTES image n°$imagesLunettes : ${f.width}x${f.height} compressée=${f.isCompressed} octets=${f.buffer.remaining()}")
+      noter("LUNETTES image n°$imagesLunettes : ${f.width}x${f.height} compressée=${f.isCompressed} octets=${f.buffer.remaining()} débit=${"%.1f".format(imagesLunettes * 1000.0 / maxOf(1L, System.currentTimeMillis() - debutFlux))} images/s")
     if (f.isCompressed) return
     if (telephone) return // le téléphone filme encore : je ne mélange pas les deux caméras
     val w = f.width
