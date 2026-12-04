@@ -416,7 +416,17 @@ public final class Lattice {
     }
 
     public static Res trouve(Coins.Gris g, List<double[]> pieds, double[][] avant) {
-        return trouve(g, pieds, avant, Math.max(1.2, 2.0 * g.w / 1000.0));
+        Res r = trouve(g, pieds, avant, Math.max(1.2, 2.0 * g.w / 1000.0));
+        return aligne(g, r, avant);
+    }
+
+    /** Contrôle final sur l'image (voir Alignement) : remet le quadrillage à la bonne case et au pixel près. */
+    static Res aligne(Coins.Gris g, Res r, double[][] avant) {
+        Alignement.Out o = Alignement.corrige(g, r == null ? null : r.px, avant);
+        if (o == null) return r;
+        // on ne remplace le résultat du repérage que si l'image donne nettement raison à la correction
+        if (r != null && r.px != null && Alignement.note(g, r.px, avant) + 25 >= o.s) return r;
+        return new Res(o.q, Math.max(o.s * 0.5, r == null ? 0 : Math.min(r.v, 0)));
     }
 
     /**
@@ -449,6 +459,11 @@ public final class Lattice {
      */
     public static Res suivre(Coins.Gris g, double[][] avant) {
         if (avant == null || avant.length != 4) return null;
+        return aligne(g, suivreBrut(g, avant), avant);
+    }
+
+    private static Res suivreBrut(Coins.Gris g, double[][] avant) {
+        if (avant == null || avant.length != 4) return null;
         double[][] P = selles(g, Math.max(1.2, 2.0 * g.w / 1000.0));
         int n = P.length;
         if (n < 12) return null;
@@ -469,8 +484,22 @@ public final class Lattice {
         return new Res(bestQ, bestV);
     }
 
+    /** Correction de la déformation de l'objectif (essai) : coefficient radial, 0 = aucune. */
+    public static double K1 = 0;
+
+    static double[][] redresse(double[][] P, int w, int h) {
+        if (K1 == 0) return P;
+        double cx = w / 2.0, cy = h / 2.0, R = Math.hypot(cx, cy);
+        double[][] Q = new double[P.length][];
+        for (int i = 0; i < P.length; i++) {
+            double dx = (P[i][0] - cx) / R, dy = (P[i][1] - cy) / R, f = 1 + K1 * (dx * dx + dy * dy);
+            Q[i] = new double[]{cx + dx * f * R, cy + dy * f * R};
+        }
+        return Q;
+    }
+
     private static Res trouve(Coins.Gris g, List<double[]> pieds, double[][] avant, double sig) {
-        double[][] P = selles(g, sig);
+        double[][] P = redresse(selles(g, sig), g.w, g.h);
         int n = P.length;
         if (n < 12) return null;
         int kk = Math.min(7, n);

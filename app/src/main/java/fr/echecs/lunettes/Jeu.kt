@@ -1020,6 +1020,25 @@ class Jeu(app: Application) : AndroidViewModel(app) {
    * (pion qui avance de 3 cases, coup qui laisse son roi en échec…) : je le dis et j'attends qu'il la remette.
    * Retourne true si c'est le cas (alors il ne faut pas se plaindre de « coup incompris »).
    */
+  /**
+   * Tant que mon conseil n'est pas confirmé (attendMonCoup), la partie contient déjà ce coup : si je jugeais l'image par rapport à
+   * cette position, je prendrais ton coup (ou une pièce encore dans la main) pour un coup interdit de l'autre camp.
+   * Je juge donc par rapport à la position d'AVANT mon conseil, où c'est à moi de jouer.
+   */
+  private fun verifierInterditSelonEtat(obs: IntArray, b: CharArray, legaux: List<String>, trait: Char, echec: Boolean, vues: Int, attendues: Int): Boolean {
+    if (attendMonCoup && coups.isNotEmpty() && coups.last() == dernierConseil) {
+      val m = moteur ?: return false
+      return try {
+        val pre = coups.subList(0, coups.size - 1).toList()
+        val pos = positionDe(pre)
+        val e = m.etat(pos)
+        val bp = Partie.depuisFen(e[0])
+        verifierInterdit(obs, bp, m.coupsLegaux(pos), moi, e[1] == "1", vues, bp.count { it != '.' })
+      } catch (x: Exception) { false }
+    }
+    return verifierInterdit(obs, b, legaux, trait, echec, vues, attendues)
+  }
+
   private fun verifierInterdit(obs: IntArray, b: CharArray, legaux: List<String>, trait: Char, echec: Boolean, vues: Int, attendues: Int): Boolean {
     val att = Partie.occupation(b)
     val c = if (trait == 'w') 1 else 2
@@ -1379,7 +1398,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       }
       // le coup de l'adversaire « colle » à peine (2 cases ou plus qui ne vont pas) : peut-être que TU n'as pas joué le coup que je t'avais conseillé
       // (par exemple le même cavalier, mais en prenant une pièce) ; je regarde si un autre coup de toi + sa réponse explique bien mieux la photo
-      if (!lectureVideo && meilleur.ecart - extras >= 2 && verifierInterdit(r.obs, b, legaux, trait, e[1] == "1", choix.vue.nbPieces(), attendues)) return
+      if (!lectureVideo && meilleur.ecart - extras >= 2 && verifierInterditSelonEtat(r.obs, b, legaux, trait, e[1] == "1", choix.vue.nbPieces(), attendues)) return
       // je viens de dire « coup non autorisé » : tant que la pièce est encore vue sur la case interdite,
       // je n'accepte pas un coup permis de la même pièce vers une case voisine (lecture trop proche)
       val interdit = coupInterditDit
@@ -1437,7 +1456,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
             return
           }
         }
-        if (!lectureVideo && verifierInterdit(r.obs, b, legaux, trait, e[1] == "1", choix.vue.nbPieces(), attendues)) return
+        if (!lectureVideo && verifierInterditSelonEtat(r.obs, b, legaux, trait, e[1] == "1", choix.vue.nbPieces(), attendues)) return
         if (actuel - extras >= 2) petitEcart++ else petitEcart = 0
         if (actuel - extras >= 4) {
           incertain++
