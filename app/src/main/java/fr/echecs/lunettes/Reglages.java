@@ -55,6 +55,10 @@ public final class Reglages {
     public static final boolean DEJA_JOUE = oui("DEJA_JOUE", true);
     /** Une pièce adverse est partie de sa case mais je vois mal où elle est arrivée : après ~6 images, je prends l'arrivée la plus logique. */
     public static final boolean ARRIVEE_PROBABLE = oui("ARRIVEE_PROBABLE", true);
+    /** Un coup adverse annulé une fois n'est plus accepté que sur lecture nette ou longue confirmation. */
+    public static final boolean REFUTES = oui("REFUTES", true);
+    /** Si ma partie en mémoire est fausse, la version du suivi qui colle nettement mieux la remplace après 6 lectures. */
+    public static final boolean REECRITURE = oui("REECRITURE", true);
     /** (simulation) détail des preuves accumulées dans le journal. */
     public static final boolean DEBUG_CUMUL = oui("DEBUG_CUMUL", false);
 }
