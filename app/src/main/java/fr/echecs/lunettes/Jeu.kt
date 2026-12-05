@@ -192,6 +192,38 @@ class Jeu(app: Application) : AndroidViewModel(app) {
   private var baseFen: String? = null // position de départ si la partie a été reprise en cours de route
   private var partieActive = false // true quand l'application suit une partie
   private var autoReprise = true // false après une fin de partie, jusqu'à ce qu'on revoie une position de départ
+  private val tamponLectures = HashMap<Int, ArrayDeque<CharArray>>() // dernières lectures complètes, par rotation
+
+  /**
+   * Lecture complète stabilisée : pour chaque case, la pièce la plus souvent lue sur les dernières images, puis un seul roi
+   * par camp (le roi est la pièce qui a été le plus souvent lue « roi » parmi celles de sa couleur).
+   */
+  private fun lectureVotee(rot: Int, lu: CharArray): CharArray {
+    val q = tamponLectures.getOrPut(rot) { ArrayDeque() }
+    q.addLast(lu)
+    while (q.size > 12) q.removeFirst()
+    if (q.size < 4) return lu
+    val cnt = Array(64) { HashMap<Char, Int>() }
+    for (r in q) for (i in 0 until 64) cnt[i][r[i]] = (cnt[i][r[i]] ?: 0) + 1
+    val v = CharArray(64) { i -> cnt[i].maxByOrNull { it.value }!!.key }
+    for (blanc in listOf(true, false)) {
+      val roi = if (blanc) 'K' else 'k'
+      val dame = if (blanc) 'Q' else 'q'
+      val rois = (0 until 64).filter { v[it] == roi }
+      if (rois.size == 1) continue
+      val cand =
+          (0 until 64).filter {
+            v[it] != '.' && Character.isUpperCase(v[it]) == blanc && v[it].lowercaseChar() != 'p'
+          }
+      if (cand.isEmpty()) continue
+      val best = cand.maxByOrNull { i -> cnt[i][roi] ?: 0 }!!
+      if ((cnt[best][roi] ?: 0) == 0) continue
+      for (i in rois) v[i] = dame
+      v[best] = roi
+    }
+    return v
+  }
+
   @Volatile private var relectureForcee = false // bouton « Relire le plateau » : on reprend l'échiquier tel qu'il est
   private var lectureVue: String? = null // dernière lecture complète (il en faut 2 identiques)
 
@@ -472,6 +504,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
   fun relireLePlateau() {
     viewModelScope.launch(Dispatchers.Default) {
       relectureForcee = true
+      tamponLectures.clear()
       autoReprise = true
       partieActive = false
       attendMonCoup = false
@@ -488,6 +521,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
   fun nouvellePartie(blancs: Boolean) {
     viewModelScope.launch(Dispatchers.Default) {
       relectureForcee = false
+      tamponLectures.clear()
       placementVu.clear()
       placementDit.clear()
       placementAlerte = false
@@ -2016,7 +2050,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       }
     }
     for (c in cas) {
-      val lu = Detecteur.lire(c.r.pts, c.px)
+      val lu = lectureVotee(c.rot, Detecteur.lire(c.r.pts, c.px))
       for (inverse in listOf(false, true)) {
         val p0 = if (inverse) Lecteur.tourne180(lu) else lu
         var plateau = p0
@@ -2111,6 +2145,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
     }
     lectureVue = null
     relectureForcee = false
+    tamponLectures.clear()
     val ancienneBase = baseFen
     val anciensCoups = ArrayList(coups)
     baseFen = fen
