@@ -252,7 +252,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
     val aEffacer = ArrayList<Int>()
     val aPoser = ArrayList<Pair<Int, Char>>()
     for (col in 1..2) {
-      val src = (0 until 64).filter { couleurDe(ref[it]) == col && o[it] != col }
+      val src = (0 until 64).filter { couleurDe(ref[it]) == col && o[it] >= 0 && o[it] != col }
       val cib = (0 until 64).filter { o[it] == col && couleurDe(ref[it]) != col }
       if (cib.size > src.size || src.size > 7) return null
       var meilleur = Int.MAX_VALUE
@@ -514,10 +514,11 @@ class Jeu(app: Application) : AndroidViewModel(app) {
     val paires = HashSet<Int>()
     for (s1 in 0 until 64) {
       val a1 = b[s1]
-      if (a1 == '.' || vu[s1] == ' ' || vu[s1] == a1.lowercaseChar()) continue
+      // (les pions ne comptent pas : un pion échangé avec une pièce n'arrive pas en vrai, c'est une erreur de lecture)
+      if (a1 == '.' || a1.lowercaseChar() == 'p' || vu[s1] == ' ' || vu[s1] == a1.lowercaseChar()) continue
       for (s2 in s1 + 1 until 64) {
         val a2 = b[s2]
-        if (a2 == '.' || a1.isUpperCase() != a2.isUpperCase()) continue
+        if (a2 == '.' || a2.lowercaseChar() == 'p' || a1.isUpperCase() != a2.isUpperCase()) continue
         if (vu[s1] == a2.lowercaseChar() && vu[s2] == a1.lowercaseChar()) paires.add(s1 * 64 + s2)
       }
     }
@@ -547,8 +548,8 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       if (placementDit.contains(k)) continue
       val n = (placementVu[k]?.second ?: 0) + 1
       placementVu[k] = Pair(' ', n)
-      // au tout début (pièces qu'on vient de poser) deux lectures suffisent ; ensuite trois
-      if (n >= (if (coups.size <= 1) 2 else 3)) {
+      // trois lectures concordantes (une lecture de loin peut confondre un fou et un cavalier)
+      if (n >= 3) {
         val s1 = k / 64
         val s2 = k % 64
         val camp = if (b[s1].isUpperCase()) -1 else -2 // une seule alerte par camp
@@ -700,12 +701,17 @@ class Jeu(app: Application) : AndroidViewModel(app) {
     }
     val coup = m.meilleurCoup(pos, TEMPS_MOTEUR) ?: return true
     val b = Partie.depuisFen(m.etat(pos)[0])
+    var dejaJoue = false
     if (vue != null && coup.length >= 4) {
       // ma pièce ne peut pas aller sur une case où la caméra voit déjà une de mes pièces : la position que j'ai en tête est fausse
       val de = (8 - (coup[1] - '0')) * 8 + (coup[0] - 'a')
       val vers = (8 - (coup[3] - '0')) * 8 + (coup[2] - 'a')
       val couleur = if (Character.isUpperCase(b[de])) 1 else 2
-      if (b[vers] == '.' && vue.occupant(vers) == couleur) return false
+      if (b[vers] == '.' && vue.occupant(vers) == couleur) {
+        // ... sauf si tu as déjà joué exactement ce coup (sa case de départ est vide) : j'ai vu le coup adverse en retard
+        if (!(Reglages.DEJA_JOUE && vue.occupant(de) == 0 && !vue.hors[de])) return false
+        dejaJoue = true
+      }
     }
     val phrase = Partie.decrire(b, coup)
     val dite = Partie.dire(b, coup)
@@ -736,6 +742,15 @@ class Jeu(app: Application) : AndroidViewModel(app) {
           echec -> " Échec."
           else -> ""
         }
+    if (dejaJoue) {
+      // tu as déjà joué ce coup pendant que je regardais le coup adverse : je n'attends plus ton coup
+      attendMonCoup = false
+      noter("DEJA JOUE : $coup")
+      parle("${prefixe}Tu as déjà joué : $phrase.$suite", "${prefixe}Tu as déjà joué : $phrase.$suite")
+      statut("Tu as déjà joué : $phrase.$suite J'attends l'adversaire.")
+      majPartie()
+      return true
+    }
     parle("$prefixeDit$dite.$suite", "${prefixe}Joue : $phrase.$suite")
     statut("TON COUP : $phrase.$suite")
     majPartie()
@@ -795,6 +810,8 @@ class Jeu(app: Application) : AndroidViewModel(app) {
   private fun partieEnCours(): Boolean {
     val m = moteur ?: return false
     if (!partieActive) return true // on cherche encore la partie
+    // pièces mal placées au départ : je continue à regarder (pour dire « C'est bon » puis donner le premier coup)
+    if (placementAlerte || annonceApresPlacement != null) return true
     return try {
       val pos = position()
       val trait = m.etat(pos)[0].split(" ")[1][0]
@@ -1036,15 +1053,17 @@ class Jeu(app: Application) : AndroidViewModel(app) {
 
   private fun suiveurPour(): Suiveur {
     val sv = suiveur
-    if (sv != null && svFen == baseFen && coups.size >= svBase.size) {
+    // mon dernier conseil n'est pas encore vu joué : le suivi part de la position d'avant (tu peux jouer autre chose)
+    val reel: List<String> = if (Reglages.REMPLACE_CONSEIL && dernierEstMonConseil()) coups.subList(0, coups.size - 1) else coups
+    if (sv != null && svFen == baseFen && reel.size >= svBase.size) {
       val conf = ArrayList<String>(svBase)
       conf.addAll(sv.confirmes())
       var k = 0
-      while (k < conf.size && k < coups.size && conf[k] == coups[k]) k++
+      while (k < conf.size && k < reel.size && conf[k] == reel[k]) k++
       // la partie suivie reste valable tant que la partie lue ne la contredit pas
-      if (k >= minOf(conf.size, coups.size) && k >= svBase.size) return sv
+      if (k >= minOf(conf.size, reel.size) && k >= svBase.size) return sv
     }
-    svBase = ArrayList<String>(coups)
+    svBase = ArrayList<String>(reel)
     svFen = baseFen
     var e = baseFen?.let { Echiquier.depuisFen(it) } ?: Echiquier.depart()
     for (c in svBase) e = e.jouer(c)
@@ -1091,6 +1110,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
     autreCoupN = if (autreCoupVu == meil) autreCoupN + 1 else 1
     autreCoupVu = meil
     noter("AUTRE COUP vu : $meil au lieu de $prop (${autreCoupN}e lecture, écart=$eMeil)")
+    // un autre coup que celui que je t'ai conseillé change ma mémoire : il faut le voir deux fois de suite
     if (autreCoupN < 2) {
       verifDemandeeA = SystemClock.elapsedRealtime() + 300
       return true
@@ -1261,8 +1281,8 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       val e = try { vue.ecart(Partie.depuisFen(m.etat(positionDe(pre))[0])) - extras } catch (x: Exception) { 99 }
       if (e < me) { me = e; mk = k }
     }
-    val attendu = try { Partie.depuisFen(m.etat(position())[0]).count { it != '.' } } catch (x: Exception) { 0 }
-    if (vue.nbPieces() < attendu - 2) { retourK = 0; return false } // main devant : j'attends
+    val attendu = try { vue.attenduesVisibles(Partie.depuisFen(m.etat(position())[0])) } catch (x: Exception) { 0 }
+    if (vue.nbPieces() < seuilMain(attendu)) { retourK = 0; return false } // main devant : j'attends
     if (mk == 0 || me > 4 || me > actuel - extras - 2) { retourK = 0; return false }
     if (retourK != mk) { retourK = mk; retourN = 1; return false }
     retourN++
@@ -1301,6 +1321,124 @@ class Jeu(app: Application) : AndroidViewModel(app) {
     return true
   }
 
+  // ---------------- preuve accumulée sur plusieurs images ----------------
+  private var cumulPour = ""
+  private val cumul = HashMap<String, Double>()
+  private var cumulN = 0
+  private val vuOccupe = IntArray(64) // images (depuis le dernier changement de position) où la case était vue occupée par chaque camp
+  private val vuOccupeN = IntArray(64)
+  private val derniersObs = ArrayDeque<IntArray>()
+  private val videeN = IntArray(64) // images de suite où la case n'a pas la pièce du camp qui joue
+  private val indiceN = IntArray(64) // images où une pièce (même mal vue) du camp qui joue apparaît sur cette case vide
+  private var arriveeDevinee = false
+
+  private fun videeDepuis(s: Int, camp: Int): Int = videeN[s]
+
+  /**
+   * Additionne, image après image, l'écart de chaque coup possible avec ce qu'on voit. Renvoie un coup quand :
+   * sa case de départ, vue occupée par la pièce depuis le dernier changement, est vide sur les 3 dernières images
+   * (sans main devant), et il explique nettement mieux les images que tout autre coup.
+   * (Une pièce mal lue depuis toujours ne « bouge » jamais : il faut l'avoir vue sur sa case puis la voir partir.)
+   */
+  private fun cumuler(b: CharArray, notes: List<Partie.Note>, actuelFin: Double, obs: IntArray, faible: IntArray, attendues: Int, vues: Int, trait: Char, extras: Int): String? {
+    val cle = (baseFen ?: "") + "|" + coups.joinToString(" ")
+    if (cle != cumulPour) {
+      cumulPour = cle
+      cumul.clear()
+      cumulN = 0
+      videeN.fill(0)
+      indiceN.fill(0)
+      vuOccupe.fill(0)
+      vuOccupeN.fill(0)
+      derniersObs.clear()
+    }
+    if (vues < seuilMain(attendues)) return null // main devant : cette image ne compte pas
+    val camp = if (trait == 'w') 1 else 2
+    // (pendant que j'attends ton coup, les pièces de l'adversaire n'ont pas bougé : je les note quand même)
+    for (s in 0 until 64) if (obs[s] == camp) vuOccupe[s]++ else if (obs[s] >= 0) vuOccupeN[s]++
+    for (s in 0 until 64) videeN[s] = if (obs[s] >= 0 && obs[s] != camp) videeN[s] + 1 else if (obs[s] < 0) videeN[s] else 0
+    for (s in 0 until 64) if (b[s] == '.' && (obs[s] == camp || faible[s] == camp)) indiceN[s]++
+    if (attendMonCoup) return null
+    derniersObs.addLast(obs.clone())
+    while (derniersObs.size > 3) derniersObs.removeFirst()
+    // (écart de chaque coup par rapport au meilleur de cette image : une image floue où tout va mal ne noie pas les autres)
+    val minFin = notes.minOfOrNull { it.fin } ?: 0.0
+    for (n in notes) cumul[n.coup] = (cumul[n.coup] ?: 0.0) + minOf(n.fin - minFin, 3.0)
+    cumulN++
+    if (cumulN < 4 || derniersObs.size < 3) return null
+    val tri = cumul.entries.sortedBy { it.value }
+    if (tri.isEmpty()) return null
+    val best = tri[0]
+    val second = tri.firstOrNull { it.key.substring(0, 4) != best.key.substring(0, 4) }?.value ?: Double.MAX_VALUE
+    val de = Partie.caseDe(best.key.substring(0, 2))
+    val videe = derniersObs.all { it[de] >= 0 && it[de] != camp }
+    if (Reglages.DEBUG_CUMUL) noter("CUMULDBG n=$cumulN vidée=$videe vuOcc=${vuOccupe[de]} videeN=${videeN[de]} top=" + tri.take(8).joinToString(" ") { "${it.key}:${Math.round(it.value * 10) / 10.0}" })
+    if (!videe || vuOccupe[de] < 2) return null
+    if (second - best.value < 3.0) {
+      // la pièce est bien partie de sa case, mais je vois mal où elle est arrivée (cachée derrière une autre…) :
+      // après un moment, je prends parmi ses arrivées possibles celle que Stockfish juge la plus logique
+      if (!Reglages.ARRIVEE_PROBABLE) return null
+      val dep = best.key.substring(0, 2)
+      val memeDepart = tri.filter { it.key.startsWith(dep) && it.value - best.value < 3.0 }.map { it.key }
+      // (un coup rival ne compte que si sa case de départ est, elle aussi, vide depuis un moment)
+      val autres = tri.any { !it.key.startsWith(dep) && it.value - best.value < 3.0 && videeN[Partie.caseDe(it.key.substring(0, 2))] >= 3 }
+      if (autres || memeDepart.size < 2 || memeDepart.size > 6 || videeDepuis(de, camp) < 3) return null
+      // d'abord les indices : la pièce, même mal reconnue, a souvent été entrevue sur sa case d'arrivée
+      val indices = memeDepart.map { Pair(it, indiceN[Partie.caseDe(it.substring(2, 4))]) }.sortedByDescending { it.second }
+      // (l'image actuelle doit coller à ce coup : sinon la partie que j'ai en tête est sans doute fausse ailleurs)
+      fun colle(c: String): Boolean = (notes.firstOrNull { it.coup == c }?.ecart ?: 99) - extras <= 3
+      if (indices[0].second >= 2 && indices[0].second >= (indices.getOrNull(1)?.second ?: 0) + 2 && colle(indices[0].first)) {
+        noter("CUMUL : arrivée mal vue pour $dep, entrevue en ${indices[0].first.substring(2, 4)} (${indices.joinToString { "${it.first.substring(2, 4)}:${it.second}" }})")
+        return indices[0].first
+      }
+      if (videeDepuis(de, camp) < 6) return null // sans indice, j'attends un peu plus avant de deviner
+      val m = moteur ?: return null
+      var choix: String? = null
+      var mini = Int.MAX_VALUE
+      for (c in memeDepart) {
+        if (!colle(c)) continue
+        val ev = try { m.evaluation(positionDe(coups + c), 120) } catch (e: Exception) { continue }
+        if (ev < mini) { mini = ev; choix = c } // l'adversaire joue ce qui est le pire pour moi
+      }
+      if (choix != null) {
+        noter("CUMUL : arrivée mal vue pour $dep, candidats $memeDepart, je prends $choix (le plus logique)")
+        arriveeDevinee = true
+      }
+      return choix
+    }
+    val nb = notes.firstOrNull { it.coup == best.key } ?: return null
+    if (nb.ecart - extras > 3) return null
+    noter("CUMUL : ${best.key} sur $cumulN images (avance sur le 2e : ${Math.round((second - best.value) * 10) / 10.0}), case $de vue occupée ${vuOccupe[de]} fois puis vide")
+    return best.key
+  }
+
+  /** Nombre de pièces vues sur les dernières images (pour reconnaître une main devant l'échiquier). */
+  private val nbRecents = ArrayDeque<Int>()
+
+  /**
+   * En dessous de ce nombre de pièces vues, une main (ou autre chose) cache l'échiquier : je ne valide rien.
+   * Certaines pièces ne sont jamais vues depuis cet angle (cachées derrière d'autres, au bord de l'image) : ce qui compte,
+   * c'est une baisse soudaine par rapport aux images d'avant, pas l'écart avec le nombre de pièces de la partie.
+   */
+  private fun seuilMain(attendues: Int): Int {
+    if (!Reglages.MAIN_RELATIVE || nbRecents.size < 4) return attendues - 2
+    // nombre habituel de pièces vues ces dernières images (médiane : une main qui passe ne la change pas)
+    val tri = nbRecents.sorted()
+    val habituel = tri[tri.size / 2]
+    return minOf(attendues, habituel) - 2
+  }
+
+  /** Le dernier coup de la partie est-il mon conseil (pas encore vu joué) ? */
+  private fun dernierEstMonConseil(): Boolean {
+    if (coups.isEmpty() || coups.last() != dernierConseil) return false
+    val m = moteur ?: return false
+    return try {
+      m.etat(positionDe(coups.subList(0, coups.size - 1)))[0].split(" ")[1][0] == moi
+    } catch (e: Exception) {
+      false
+    }
+  }
+
   /** La lecture normale ne comprend plus : si le suivi par hypothèses a une autre version de la partie, je la prends. */
   private fun recalerSurSuiveur(vue: Lecteur.Vue? = null, actuel: Int = 99): Boolean {
     val sv = suiveur ?: return false
@@ -1311,15 +1449,20 @@ class Jeu(app: Application) : AndroidViewModel(app) {
     var k = 0
     while (k < conf.size && k < coups.size && conf[k] == coups[k]) k++
     if (k == conf.size) return false // le suivi est en retard sur la partie : rien de nouveau
-    // le suivi ne doit qu'ajouter des coups à la partie (pas réécrire ce qui a été validé), et pas plus de 2 d'un coup
-    if (k < coups.size || conf.size - coups.size > 1) {
+    // le suivi ne doit qu'ajouter des coups à la partie (pas réécrire ce qui a été validé), et pas plus de 2 d'un coup.
+    // Exception : mon dernier conseil, que tu n'as peut-être pas suivi, peut être remplacé par le coup que tu as vraiment joué
+    // (puis la réponse de l'adversaire).
+    val remplace = Reglages.REMPLACE_CONSEIL && k == coups.size - 1 && conf.size - k <= 2 && dernierEstMonConseil()
+    // le coup de l'adversaire m'a échappé et tu as déjà joué le tien : le suivi ajoute les deux (si l'image colle nettement)
+    val deuxAjouts = Reglages.REMPLACE_CONSEIL && k == coups.size && conf.size - coups.size == 2
+    if ((k < coups.size && !remplace) || (conf.size - coups.size > 1 && !deuxAjouts)) {
       noter("RECALAGE refusé : le suivi réécrit la partie (commun=$k, partie=${coups.size}, suivi=${conf.size})")
       return false
     }
     // le suivi ne peut ajouter qu'un coup de l'adversaire (mes coups, c'est moi qui les donne)
     try {
       val m1 = moteur
-      if (m1 != null && m1.etat(position())[0].split(" ")[1][0] == moi) {
+      if (!remplace && m1 != null && m1.etat(position())[0].split(" ")[1][0] == moi) {
         noter("RECALAGE refusé : le suivi ajoute un coup de mon camp ${conf.takeLast(1)}")
         return false
       }
@@ -1328,19 +1471,29 @@ class Jeu(app: Application) : AndroidViewModel(app) {
     if (vue != null) {
       val m0 = moteur ?: return false
       // une main sur l'échiquier cache des pièces : je ne valide rien tant qu'elle est là
-      val attendu = try { Partie.depuisFen(m0.etat(position())[0]).count { it != '.' } } catch (e: Exception) { 0 }
-      if (vue.nbPieces() < attendu - 2) {
+      val attendu = try { vue.attenduesVisibles(Partie.depuisFen(m0.etat(position())[0])) } catch (e: Exception) { 0 }
+      if (vue.nbPieces() < seuilMain(attendu)) {
         noter("RECALAGE refusé : des pièces sont cachées (vues=${vue.nbPieces()}, attendues=$attendu)")
         return false
       }
       val nouvel = try { vue.ecart(Partie.depuisFen(m0.etat(positionDe(conf))[0])) } catch (e: Exception) { 99 }
       val ajout = conf.size - coups.size
-      if (nouvel > 8 || nouvel >= actuel || (ajout >= 2 && nouvel > actuel - 2)) {
+      if (nouvel > 8 || nouvel >= actuel || (ajout >= 2 && nouvel > actuel - 2) || ((remplace || deuxAjouts) && (nouvel > actuel - 3 || nouvel > 5))) {
         noter("RECALAGE refusé : l'image ne colle pas (écart suivi=$nouvel, actuel=$actuel), suivi=${conf.takeLast(3)}")
         return false
       }
     }
-    noter("RECALAGE sur le suivi : ${conf.size} coups (avant : ${coups.size}), dernier : ${conf.takeLast(3)}")
+    noter("RECALAGE sur le suivi : ${conf.size} coups (avant : ${coups.size}), dernier : ${conf.takeLast(3)}${if (remplace) " (mon conseil ${coups.last()} remplacé)" else ""}${if (deuxAjouts) " (2 coups ajoutés)" else ""}")
+    // ce que je dis : le coup que tu as vraiment joué (si ce n'est pas mon conseil), puis celui de l'adversaire
+    var dit = ""
+    try {
+      val m2 = moteur
+      if (m2 != null) for (i in k until conf.size) {
+        val bAv = Partie.depuisFen(m2.etat(positionDe(conf.subList(0, i)))[0])
+        val camp = m2.etat(positionDe(conf.subList(0, i)))[0].split(" ")[1][0]
+        dit += if (camp == moi) "Tu as joué : ${Partie.decrire(bAv, conf[i])}. " else "Adversaire : ${Partie.decrire(bAv, conf[i])}. "
+      }
+    } catch (e: Exception) {}
     coups.clear()
     coups.addAll(conf)
     coupEnAttente = null
@@ -1357,7 +1510,11 @@ class Jeu(app: Application) : AndroidViewModel(app) {
         val trait = m.etat(pos)[0].split(" ")[1][0]
         if (trait == moi && m.coupsLegaux(pos).isNotEmpty()) {
           noter("RECALAGE : c'est à moi, je propose un coup")
-          proposer("")
+          // (je dis toujours quel coup adverse j'ai retrouvé, sinon tu ne sais pas sur quoi je me suis recalé)
+          proposer(dit)
+        } else if (dit.isNotEmpty()) {
+          parle(dit.trim())
+          statut(dit.trim() + " J'attends l'adversaire.")
         }
       }
     } catch (e: Exception) {
@@ -1371,6 +1528,8 @@ class Jeu(app: Application) : AndroidViewModel(app) {
     val det = detecteur ?: return statut("Le modèle n'est pas chargé.")
     val tDebA = SystemClock.elapsedRealtime()
     _etat.update { it.copy(enAnalyse = true) }
+    Lecteur.cadreW = img.width
+    Lecteur.cadreH = img.height
     try {
       if (!partieActive) {
         demarrageAuto(img, det, m)
@@ -1386,7 +1545,8 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       val legaux = m.coupsLegaux(pos)
       if (legaux.isEmpty()) return statut("La partie est terminée. Lance une nouvelle partie.")
       // (en lecture de vidéo, je lis aussi les coups des noirs : celui qui filme joue les deux camps)
-      if (trait == moi && !lectureVideo) {
+      // (pendant l'alerte « pièces mal placées » du départ, je ne donne pas encore de coup : je regarde les pièces)
+      if (trait == moi && !lectureVideo && !placementAlerte && annonceApresPlacement == null) {
         // c'est à moi : on n'a pas encore proposé de coup (ex. après une annulation)
         proposer("")
         return
@@ -1401,6 +1561,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       for (m1 in legaux) candidats.add(Partie.occupation(Partie.apres(b, m1)))
       val ordre = if (lectureVideo && rotVideoSure) listOf(rotMem) else listOf(rotMem) + listOf(0, 90, 180, 270).filter { it != rotMem }
       val tPl0 = SystemClock.elapsedRealtime()
+      fenetreDecalee = false
       val plateauImg = trouverPlateau(img, det)
       tPlateauLu = SystemClock.elapsedRealtime() - tPl0
       if (plateauImg == null) {
@@ -1422,9 +1583,12 @@ class Jeu(app: Application) : AndroidViewModel(app) {
         var px1 = Array(4) { doubleArrayOf(rc1.coins[it][0] * im.width, rc1.coins[it][1] * im.height) }
         if (moi == 'b') px1 = arrayOf(px1[2], px1[3], px1[0], px1[1])
         val r0 = det.detecte(im, px1) ?: continue
+        // plateau coupé par le bord de l'image : le quadrillage trouvé peut être décalé d'une ou deux cases.
+        // J'essaie les décalages et je garde celui qui colle à la partie que j'ai en tête (s'il est nettement meilleur).
+        if (Reglages.FENETRE) px1 = recalerFenetre(r0.pts, px1, b, legaux)
         // recalage fin des coins grâce aux pièces (la position attendue est connue)
         px1 = Detecteur.raffine(r0.pts, px1, candidats)
-        val r1 = Detecteur.Resultat(Detecteur.observer(r0.pts, px1) ?: r0.obs, r0.nbPieces, r0.pts)
+        val r1 = Detecteur.Resultat(Detecteur.observer(r0.pts, px1) ?: r0.obs, r0.nbPieces, r0.pts, r0.faibles)
         val vue1 = Detecteur.vue(r0.pts, px1)
         val act1 = vue1.ecart(b)
         val notes1 = Lecteur.classeSouple(vue1, b, legaux)
@@ -1440,6 +1604,17 @@ class Jeu(app: Application) : AndroidViewModel(app) {
         return
       }
       val choix: Lecture = meil
+      // le quadrillage a été recalé grâce à la partie : le suivi image par image repart de là (pas du quadrillage décalé)
+      if (Reglages.FENETRE && fenetreDecalee && choix.qualite <= 6) {
+        val fr2 = Array(4) { doubleArrayOf(choix.px[it][0] / img.width, choix.px[it][1] / img.height) }
+        plateauSur = fr2
+        plateauSurA = SystemClock.elapsedRealtime()
+        if (idImg >= 0L) {
+          suivi.ancre(idImg, fr2)
+          quadAncre = fr2
+          dernierAncrage = SystemClock.elapsedRealtime()
+        }
+      }
       if (lectureVideo && choix.qualite <= 4) rotVideoSure = true
       if (!lectureVideo && plateauVu && choix.vue.nbPieces() >= 18) {
         try {
@@ -1459,12 +1634,21 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       val margeF = Partie.margeFine(notes)
       // pièces vues en trop (pièces prises posées près de l'échiquier, doublons) : elles gonflent tous les écarts
       // de la même façon, donc on les met de côté pour juger si une lecture est crédible
-      val attendues = b.count { it != '.' }
+      // (pièces attendues sur les cases visibles seulement : une case hors du cadre ne compte pas)
+      val attendues = choix.vue.attenduesVisibles(b)
       val extras = maxOf(0, choix.vue.nbPieces() - attendues)
       noter(
           "lecture : écart=$actuel meilleur=${meilleur.coup}(${meilleur.ecart}) marge=$marge fine=${Math.round(margeF * 10) / 10.0}" +
-              " extras=$extras vues=${choix.vue.nbPieces()} attendues=$attendues attendMonCoup=$attendMonCoup coups=${coups.size} moi=$moi" +
-              " | ms=${SystemClock.elapsedRealtime() - tDebA} plateau=$tPlateauLu${if (plateauRapide) "(rapide)" else ""} conv=$tConv modèle=${det.tpsOrt} prépa=${det.tpsPrep}")
+              " extras=$extras vues=${choix.vue.nbPieces()} attendues=$attendues hors=${choix.vue.nbHors()} décal=${Math.round(Lecteur.decal * 100) / 100.0} attendMonCoup=$attendMonCoup coups=${coups.size} moi=$moi" +
+              " | ms=${SystemClock.elapsedRealtime() - tDebA} plateau=$tPlateauLu${if (plateauRapide) "(rapide)" else ""} conv=$tConv modèle=${det.tpsOrt} prépa=${det.tpsPrep}" +
+              " rot=${choix.rot} coins=" + choix.px.joinToString(";") { "${it[0].toInt()},${it[1].toInt()}" })
+      // la position est sûre (tout colle) : je règle le décalage des pieds des pièces sur ce que je vois
+      if (Reglages.DECAL_AUTO && actuel - extras <= 1 && choix.vue.nbPieces() >= attendues - 1 && attendues >= 16 && choix.vue.nbHors() <= 16) {
+        val rd = choix.vue.residu(b)
+        if (!rd.isNaN()) Lecteur.decal = (Lecteur.decal + 0.3 * rd).coerceIn(-0.15, 0.45)
+      }
+      nbRecents.addLast(choix.vue.nbPieces())
+      while (nbRecents.size > 12) nbRecents.removeFirst()
       // historique des meilleurs coups lus (pour repérer deux coups qui se disputent la même lecture)
       if (histoNb != coups.size) { histoMeil.clear(); histoNb = coups.size }
       run {
@@ -1473,7 +1657,8 @@ class Jeu(app: Application) : AndroidViewModel(app) {
         while (histoMeil.size > 14 || (histoMeil.isNotEmpty() && tH - histoMeil[0].first > 9000L)) histoMeil.removeAt(0)
       }
       // l'échiquier n'est pas (ou mal) dans l'image (tête tournée, main devant) : je ne conclus rien, j'attends
-      if (!lectureVideo && choix.vue.nbPieces() < attendues * 2 / 3) {
+      if (!lectureVideo && choix.vue.nbHors() > 32) doutePlateau = true // quadrillage sans doute faux : recherche à neuf
+      if (!lectureVideo && (choix.vue.nbPieces() < attendues * 2 / 3 || choix.vue.nbHors() > 32)) {
         statut("Je ne vois pas bien l'échiquier. Regarde-le en entier.")
         verifDemandeeA = SystemClock.elapsedRealtime() + 600
         return
@@ -1586,6 +1771,33 @@ class Jeu(app: Application) : AndroidViewModel(app) {
         noter("RESYNCHRO avant acceptation : ecart=${meilleur.ecart} extras=$extras coups=${coups.takeLast(3)}")
         return
       }
+      // preuve accumulée sur plusieurs images (coup dont la case d'arrivée est mal vue, pièce qui clignote…) :
+      // une case qui s'est vidée (on y voyait la pièce sur les images d'avant) + le coup qui l'explique le mieux sur la durée
+      if (!lectureVideo && Reglages.CUMUL) {
+        val cc = cumuler(b, notes, actuelFin, r.obs, Detecteur.observerFaibles(r, px), attendues, choix.vue.nbPieces(), trait, extras)
+        if (cc != null && !plausible && !attendMonCoup) {
+          attendMonCoup = false
+          incertain = 0
+          petitEcart = 0
+          coinsSauves = rc.coins
+          rotMem = choix.rot
+          coupEnAttente = null
+          coupInterditDit = null
+          noter("ADVERSAIRE accepté (preuve sur plusieurs images) : $cc (écart=$actuel)")
+          val devine = arriveeDevinee
+          arriveeDevinee = false
+          coups.add(cc)
+          sauver()
+          enregistrer(imgOk, m.etat(position())[0], px, coups.size)
+          if (!proposer("Adversaire : ${Partie.decrire(b, cc)}${if (devine) ", je crois" else ""}. ", "", choix.vue)) {
+            coups.removeAt(coups.size - 1)
+            sauver()
+            majPartie()
+            verifDemandeeA = SystemClock.elapsedRealtime() + 800
+          }
+          return
+        }
+      }
       if (!plausible) {
         if (lectureVideo) {
           // en vidéo, un coup en attente survit à une mauvaise image (main devant) pendant 10 s
@@ -1692,7 +1904,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
         val delaiConf = SystemClock.elapsedRealtime() - coupEnAttenteA
         val voulu = if (meilleur.ecart - extras >= 3) 3 else 2
         // une main posée sur l'échiquier cache des pièces : tant qu'il en manque, je ne valide pas
-        val mainDessus = choix.vue.nbPieces() < attendues - 2
+        val mainDessus = choix.vue.nbPieces() < seuilMain(attendues)
         // un autre coup revient aussi souvent comme meilleur choix (ex. la dame a bougé mais un pion semble avoir bougé aussi) : j'attends que ça se décante
         val monEc = meilleur.ecart - extras
         val rivaux = histoMeil.filter { it.second != meilleur.coup && it.third <= monEc + 1 }.groupBy { it.second }.mapValues { it.value.size }
@@ -1889,6 +2101,58 @@ class Jeu(app: Application) : AndroidViewModel(app) {
   private var sautes = 0
   @Volatile private var plateauRapide = false
 
+  private var fenetreDecalee = false
+
+  /** Coins du plateau décalé de (du, dv) cases, dans le repère du plateau. */
+  private fun decaleCoins(px: Array<DoubleArray>, du: Int, dv: Int): Array<DoubleArray>? {
+    val hi = Coins.homographie(Coins.SQ, px) ?: return null
+    return Array(4) {
+      val p = Coins.applique(hi, Coins.SQ[it][0] + du, Coins.SQ[it][1] + dv)
+      doubleArrayOf(p[0], p[1])
+    }
+  }
+
+  /**
+   * Le quadrillage colle mal à la partie : j'essaie de le décaler de -2 à +2 cases dans chaque sens. Une pièce vue qui
+   * tombe hors du plateau décalé compte comme une erreur (sinon décaler le plateau hors de l'image « effacerait » les erreurs).
+   */
+  private fun recalerFenetre(pts: List<Detecteur.Pt>, px: Array<DoubleArray>, b: CharArray, legaux: List<String>): Array<DoubleArray> {
+    val v0 = Detecteur.vue(pts, px)
+    val n0 = v0.nbPieces()
+    // (une pièce attendue sur une case hors du cadre compte pour une demi-erreur : sinon pousser le plateau hors de
+    // l'image « effacerait » toutes les erreurs)
+    fun cachees(v: Lecteur.Vue): Int = (0 until 64).count { b[it] != '.' && v.hors[it] }
+    fun note(v: Lecteur.Vue): Int {
+      var m = v.ecart(b)
+      for (n in Lecteur.classeSouple(v, b, legaux).take(1)) m = minOf(m, n.ecart)
+      return m + maxOf(0, n0 - v.nbPieces()) + cachees(v) / 2
+    }
+    val q0 = note(v0)
+    if (q0 < 4) return px
+    var bq = q0
+    var bp = px
+    var bd = ""
+    // 1er tri rapide (écart avec la position actuelle seulement), puis note complète pour les 4 meilleurs décalages
+    val essais = ArrayList<Triple<Int, Array<DoubleArray>, String>>()
+    for (du in -2..2) for (dv in -2..2) {
+      if (du == 0 && dv == 0) continue
+      val ps = decaleCoins(px, du, dv) ?: continue
+      val v = Detecteur.vue(pts, ps)
+      if (v.nbHors() > 24) continue
+      essais.add(Triple(v.ecart(b) + maxOf(0, n0 - v.nbPieces()) + cachees(v) / 2, ps, "$du,$dv"))
+    }
+    for ((_, ps, nom) in essais.sortedBy { it.first }.take(4)) {
+      val qs = note(Detecteur.vue(pts, ps))
+      if (qs < bq) { bq = qs; bp = ps; bd = nom }
+    }
+    if (bq <= q0 - 3) {
+      noter("FENETRE décalée de $bd cases (écart $q0 -> $bq)")
+      fenetreDecalee = true
+      return bp
+    }
+    return px
+  }
+
   /** Les coins trouvés sont-ils à moins de ~0,7 case des coins d'avant ? */
   private fun procheDe(q: Array<DoubleArray>, a: Array<DoubleArray>): Boolean {
     var per = 0.0
@@ -1999,8 +2263,12 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       val r0 = det.detecte(im, px1) ?: continue
       val pxR = Detecteur.raffine(r0.pts, px1, candDepart)
       val o = Detecteur.observer(r0.pts, pxR) ?: continue
-      val eW = Partie.ecart(o, occDepart)
-      val eB = Partie.ecart(o, occDepartInv)
+      // pour reconnaître le départ, il faut voir presque tout l'échiquier : au plus 2 rangées ou colonnes hors du cadre,
+      // et assez de pièces de chaque camp (une case hors du cadre ne prouve rien)
+      val nHors = o.count { it < 0 }
+      if (nHors > 16 || o.count { it == 1 } < 10 || o.count { it == 2 } < 10) continue
+      val eW = Partie.ecart(o, occDepart) + (if (nHors > 0) 1 else 0)
+      val eB = Partie.ecart(o, occDepartInv) + (if (nHors > 0) 1 else 0)
       cas.add(Cas(rot, rc1, pxR, Detecteur.Resultat(o, r0.nbPieces, r0.pts)))
       if (minOf(eW, eB) <= 3) {
         // nouvelle partie : les pièces sont en position de départ.
@@ -2138,6 +2406,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       }
     }
     for (c in cas) {
+      if (c.r.obs.any { it < 0 }) continue // une partie de l'échiquier est hors du cadre : je ne peux pas tout relire
       val lu = lectureVotee(c.rot, Detecteur.lire(c.r.pts, c.px))
       for (inverse in listOf(false, true)) {
         val p0 = if (inverse) Lecteur.tourne180(lu) else lu
@@ -2181,12 +2450,16 @@ class Jeu(app: Application) : AndroidViewModel(app) {
 
   /** Quand le suivi est perdu : on relit tout l'échiquier pour se recaler. */
   private fun relireTout(choix: Lecture, sansGarde: Boolean = false): Boolean {
+    if (choix.vue.nbHors() > 0) {
+      statut("Regarde tout l'échiquier pour que je me recale.")
+      return false
+    }
     // les coins de la lecture sont déjà retournés quand je joue les noirs : le plateau est dans le bon sens
     val lu = Detecteur.lire(choix.r.pts, choix.px)
     // Des pièces cachées derrière d'autres peuvent manquer à la lecture : on ne remplace pas une partie suivie
     // par une lecture à qui il manque des pièces (sauf si on est perdu depuis longtemps).
     val m = moteur
-    if (!sansGarde && m != null && (coups.isNotEmpty() || baseFen != null)) {
+    if ((!sansGarde || Reglages.MAIN_RELATIVE) && m != null && (coups.isNotEmpty() || baseFen != null)) {
       try {
         val suivi = m.etat(position())[0].substringBefore(' ').count { it.isLetter() }
         val vues = lu.count { it != '.' }

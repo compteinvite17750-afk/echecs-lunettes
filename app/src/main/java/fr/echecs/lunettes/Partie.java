@@ -68,7 +68,7 @@ public final class Partie {
 
     public static int ecart(int[] obs, int[] attendu) {
         int n = 0;
-        for (int i = 0; i < 64; i++) if (obs[i] != attendu[i]) n++;
+        for (int i = 0; i < 64; i++) if (obs[i] >= 0 && attendu[i] >= 0 && obs[i] != attendu[i]) n++;
         return n;
     }
 

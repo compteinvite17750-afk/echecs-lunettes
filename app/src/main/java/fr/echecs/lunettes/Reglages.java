@@ -1,0 +1,60 @@
+package fr.echecs.lunettes;
+
+/**
+ * Réglages des améliorations du suivi. Les valeurs par défaut sont celles de l'appli ; sur ordinateur (simulation),
+ * chacune peut être changée par une variable d'environnement EL_NOM (1 = oui, 0 = non, ou un nombre) pour comparer.
+ */
+public final class Reglages {
+    private Reglages() {}
+
+    private static String env(String n) {
+        try {
+            return System.getenv("EL_" + n);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    static boolean oui(String n, boolean d) {
+        String v = env(n);
+        return v == null ? d : v.equals("1");
+    }
+
+    static double nombre(String n, double d) {
+        String v = env(n);
+        if (v == null) return d;
+        try {
+            return Double.parseDouble(v);
+        } catch (NumberFormatException e) {
+            return d;
+        }
+    }
+
+    /** Les cases hors du cadre de l'image ne comptent pas : on garde ce qu'on savait d'elles (mémoire). */
+    public static final boolean HORS_CHAMP = oui("HORS_CHAMP", true);
+    /** Décalage de départ (en cases, vers la caméra) du pied estimé des pièces. Mesuré sur tes vidéos : ~0,18. */
+    public static final double DECAL_DEPART = nombre("DECAL", 0.18);
+    /** Le décalage se règle tout seul pendant la partie (d'après les pièces dont on connaît la case). */
+    public static final boolean DECAL_AUTO = oui("DECAL_AUTO", true);
+    /**
+     * Quand le plateau est en partie hors du cadre, le quadrillage trouvé peut être décalé d'une ou deux cases :
+     * j'essaie les décalages et je garde celui qui colle à la partie que j'ai en tête.
+     */
+    public static final boolean FENETRE = oui("FENETRE", true);
+    /** Le suivi par hypothèses peut remplacer mon dernier conseil par le coup que tu as vraiment joué (+ la réponse). */
+    public static final boolean REMPLACE_CONSEIL = oui("REMPLACE_CONSEIL", true);
+    /**
+     * Main devant l'échiquier = baisse soudaine du nombre de pièces vues (par rapport aux images d'avant), et pas « moins
+     * de pièces que dans la partie » (certaines ne sont jamais vues depuis cet angle). Et jamais de relecture complète
+     * d'une image à qui il manque des pièces quand j'ai la partie en mémoire.
+     */
+    public static final boolean MAIN_RELATIVE = oui("MAIN_RELATIVE", true);
+    /** Un coup peut aussi être reconnu par la preuve accumulée sur plusieurs images (case vidée + meilleur sur la durée). */
+    public static final boolean CUMUL = oui("CUMUL", true);
+    /** J'ai vu le coup adverse en retard et tu as déjà joué le coup que j'allais te donner : je le prends sans le redemander. */
+    public static final boolean DEJA_JOUE = oui("DEJA_JOUE", true);
+    /** Une pièce adverse est partie de sa case mais je vois mal où elle est arrivée : après ~6 images, je prends l'arrivée la plus logique. */
+    public static final boolean ARRIVEE_PROBABLE = oui("ARRIVEE_PROBABLE", true);
+    /** (simulation) détail des preuves accumulées dans le journal. */
+    public static final boolean DEBUG_CUMUL = oui("DEBUG_CUMUL", false);
+}

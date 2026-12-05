@@ -36,9 +36,62 @@ public final class Lecteur {
         return seuil;
     }
 
+    /**
+     * Le pied estimé d'une pièce (dans sa boîte) tombe en moyenne un peu trop près de la caméra (~0,2 case sur tes
+     * vidéos) : on le corrige avant de chercher sa case. Réglé tout seul pendant la partie (Jeu).
+     */
+    public static volatile double decal = Reglages.DECAL_DEPART;
+    /** Taille (pixels) de l'image dans laquelle sont donnés les coins : sert à savoir quelles cases sont hors du cadre. */
+    public static volatile int cadreW = 0, cadreH = 0;
+
+    /** {axe, signe} : axe (0 = u, 1 = v) le long duquel on se rapproche de la caméra, et dans quel sens. */
+    static int[] axeCamera(double[][] coins) {
+        double[] hi = Coins.homographie(Coins.SQ, coins);
+        if (hi == null) return new int[]{1, 1};
+        double y0 = Coins.applique(hi, 4, 4)[1];
+        double dU = Coins.applique(hi, 5, 4)[1] - y0;
+        double dV = Coins.applique(hi, 4, 5)[1] - y0;
+        if (Math.abs(dU) > Math.abs(dV)) return new int[]{0, dU >= 0 ? 1 : -1};
+        return new int[]{1, dV >= 0 ? 1 : -1};
+    }
+
+    /** Coordonnées plateau (u, v, z) du pied, décalage vers la caméra corrigé. */
+    static double[] uvPied(double[] versPlateau, int[] ax, double x, double y) {
+        double[] uv = Coins.applique(versPlateau, x, y);
+        if (ax[0] == 0) uv[0] -= ax[1] * decal; else uv[1] -= ax[1] * decal;
+        return uv;
+    }
+
+    /**
+     * Cases dont la pièce ne peut pas être vue parce qu'elle est hors du cadre de l'image (plateau coupé, tête tournée).
+     * Elles ne comptent pas dans les comparaisons : on garde ce qu'on savait d'elles.
+     */
+    public static boolean[] horsChamp(double[][] coins) {
+        boolean[] r = new boolean[64];
+        int W = cadreW, H = cadreH;
+        if (!Reglages.HORS_CHAMP || W <= 0 || H <= 0 || coins == null) return r;
+        double[] hi = Coins.homographie(Coins.SQ, coins);
+        if (hi == null) return r;
+        int[] ax = axeCamera(coins);
+        for (int s = 0; s < 64; s++) {
+            double cu = s % 8 + 0.5, cv = s / 8 + 0.5;
+            if (ax[0] == 0) cu += ax[1] * decal; else cv += ax[1] * decal;
+            double[] p = Coins.applique(hi, cu, cv);
+            double[] pu = Coins.applique(hi, cu + 0.5, cv);
+            double[] pv = Coins.applique(hi, cu, cv + 0.5);
+            double t = 2 * Math.max(Math.hypot(pu[0] - p[0], pu[1] - p[1]), Math.hypot(pv[0] - p[0], pv[1] - p[1]));
+            if (p[2] <= 0 || Double.isNaN(p[0]) || p[0] < 0.35 * t || p[0] > W - 0.35 * t || p[1] > H - 0.3 * t || p[1] < 1.0 * t) r[s] = true;
+        }
+        return r;
+    }
+
     /** Case (0..63, ligne 0 = côté du fond) où se trouve le pied d'une pièce, ou -1 si hors de l'échiquier. */
     static int caseDe(double[] versPlateau, double x, double y) {
-        double[] uv = Coins.applique(versPlateau, x, y);
+        return caseDe(versPlateau, new int[]{1, 0}, x, y);
+    }
+
+    static int caseDe(double[] versPlateau, int[] ax, double x, double y) {
+        double[] uv = uvPied(versPlateau, ax, x, y);
         if (uv[2] <= 0) return -1;
         if (uv[0] < -0.3 || uv[0] > 8.3 || uv[1] < -0.3 || uv[1] > 8.3) return -1;
         int col = (int) Math.max(0, Math.min(7, Math.floor(uv[0])));
@@ -51,18 +104,36 @@ public final class Lecteur {
         int[] obs = new int[64];
         double[] h = Coins.homographie(coins, Coins.SQ);
         if (h == null) return obs;
+        int[] ax = axeCamera(coins);
         int n = xs.length;
         int[] idx = new int[n];
         int k = 0;
         double[] l = new double[n];
         for (int i = 0; i < n; i++) {
-            int c = caseDe(h, xs[i], ys[i]);
+            int c = caseDe(h, ax, xs[i], ys[i]);
             idx[i] = c;
             if (c >= 0) l[k++] = lums[i];
         }
         double s = seuil(Arrays.copyOf(l, k));
         for (int i = 0; i < n; i++) if (idx[i] >= 0 && obs[idx[i]] == 0) obs[idx[i]] = lums[i] > s ? 1 : 2;
+        // case hors du cadre (et rien vu dessus) : -1 = « je ne sais pas », elle ne compte pas dans les comparaisons
+        boolean[] hc = horsChamp(coins);
+        for (int c = 0; c < 64; c++) if (hc[c] && obs[c] == 0) obs[c] = -1;
         return obs;
+    }
+
+    /** Cases (0 rien, 1 blanc, 2 noir) des détections faibles ; la couleur est jugée avec le seuil des pièces sûres. */
+    public static int[] occupationFaible(double[][] coins, double[] lumsSures, double[] xs, double[] ys, double[] lums) {
+        int[] o = new int[64];
+        double[] h = Coins.homographie(coins, Coins.SQ);
+        if (h == null) return o;
+        int[] ax = axeCamera(coins);
+        double s = seuil(lumsSures);
+        for (int i = 0; i < xs.length; i++) {
+            int c = caseDe(h, ax, xs[i], ys[i]);
+            if (c >= 0 && o[c] == 0) o[c] = lums[i] > s ? 1 : 2;
+        }
+        return o;
     }
 
     /** Position complète (lettres FEN, majuscule = blanc) vue depuis la caméra : ligne 0 = côté du fond. */
@@ -71,12 +142,13 @@ public final class Lecteur {
         Arrays.fill(b, '.');
         double[] h = Coins.homographie(coins, Coins.SQ);
         if (h == null) return b;
+        int[] ax = axeCamera(coins);
         int n = xs.length;
         int[] idx = new int[n];
         double[] l = new double[n];
         int k = 0;
         for (int i = 0; i < n; i++) {
-            idx[i] = caseDe(h, xs[i], ys[i]);
+            idx[i] = caseDe(h, ax, xs[i], ys[i]);
             if (idx[i] >= 0) l[k++] = lums[i];
         }
         double s = seuil(Arrays.copyOf(l, k));
@@ -175,6 +247,46 @@ public final class Lecteur {
         final int n;
         int axe = 1;        // axe (0 = u, 1 = v) le long duquel on se rapproche de la caméra
         double signe = 1;   // sens (+1 / -1) vers la caméra le long de cet axe
+        /** Cases hors du cadre de l'image : ce qu'on y attend n'est pas compté comme manquant. */
+        public boolean[] hors = new boolean[64];
+
+        /** Nombre de pièces attendues sur des cases visibles. */
+        public int attenduesVisibles(char[] att) {
+            int k = 0;
+            for (int s = 0; s < 64; s++) if (att[s] != '.' && !hors[s]) k++;
+            return k;
+        }
+
+        public int nbHors() {
+            int k = 0;
+            for (int s = 0; s < 64; s++) if (hors[s]) k++;
+            return k;
+        }
+
+        /**
+         * Décalage restant (en cases, vers la caméra) entre les pièces vues et le centre de leur case, quand on connaît
+         * la position : médiane sur les pièces proches d'une case occupée attendue. NaN s'il y a trop peu de pièces.
+         */
+        public double residu(char[] att) {
+            double[] r = new double[n];
+            int k = 0;
+            for (int i = 0; i < n; i++) {
+                int best = -1;
+                double dm = 0.6;
+                for (int s = 0; s < 64; s++) {
+                    if (att[s] == '.') continue;
+                    double du = u[i] - (s % 8 + 0.5), dv = v[i] - (s / 8 + 0.5);
+                    double d = Math.sqrt(du * du + dv * dv);
+                    if (d < dm) { dm = d; best = s; }
+                }
+                if (best < 0) continue;
+                r[k++] = (axe == 0 ? u[i] - (best % 8 + 0.5) : v[i] - (best / 8 + 0.5)) * signe;
+            }
+            if (k < 10) return Double.NaN;
+            double[] t = Arrays.copyOf(r, k);
+            Arrays.sort(t);
+            return t[k / 2];
+        }
 
         Vue(double[] u, double[] v, int[] col, char[] typ, int n) {
             this.u = u; this.v = v; this.col = col; this.typ = typ; this.n = n;
@@ -255,7 +367,7 @@ public final class Lecteur {
             }
             double manquantes = 0;
             for (int s = 0; s < 64; s++) {
-                if (att[s] == '.' || occupee[s]) continue;
+                if (att[s] == '.' || occupee[s] || hors[s]) continue;
                 manquantes += cachee(s) ? 0.25 : 1.0; // une pièce cachée derrière une autre n'est pas une vraie erreur
             }
             return new double[]{(n - nb) + manquantes + 0.5 * mauvais, somme};
@@ -267,13 +379,14 @@ public final class Lecteur {
     /** Pièces vues, placées en cases (coordonnées du plateau). Les doublons (même pièce vue deux fois) sont retirés. */
     public static Vue vue(double[][] coins, double[] xs, double[] ys, double[] lums, int[] cls, double[] conf) {
         double[] h = Coins.homographie(coins, Coins.SQ);
+        int[] ax = axeCamera(coins);
         int n = xs.length;
         double[] u = new double[n], v = new double[n], l = new double[n];
         boolean[] ok = new boolean[n];
         int k = 0;
         if (h != null) {
             for (int i = 0; i < n; i++) {
-                double[] uv = Coins.applique(h, xs[i], ys[i]);
+                double[] uv = uvPied(h, ax, xs[i], ys[i]);
                 if (uv[2] <= 0) continue;
                 if (uv[0] < -0.15 || uv[0] > 8.15 || uv[1] < -0.15 || uv[1] > 8.15) continue;
                 ok[i] = true;
@@ -310,6 +423,12 @@ public final class Lecteur {
             tt[j] = (cls[g] >= 0 && cls[g] <= 5) ? TYPES[cls[g]] : '?';
         }
         Vue res = new Vue(uu, vv, cc, tt, m);
+        res.hors = horsChamp(coins);
+        // une pièce vue sur une case « hors du cadre » prouve qu'elle est visible
+        for (int j = 0; j < m; j++) {
+            int c = (int) Math.floor(uu[j]), r = (int) Math.floor(vv[j]);
+            if (c >= 0 && c < 8 && r >= 0 && r < 8) res.hors[r * 8 + c] = false;
+        }
         double[] hi = Coins.homographie(Coins.SQ, coins);
         if (hi != null) {
             double y0 = Coins.applique(hi, 4, 4)[1];

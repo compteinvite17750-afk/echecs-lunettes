@@ -35,7 +35,8 @@ class Detecteur(modele: ByteArray) {
   /** Pied d'une pièce détectée : position dans l'image (pixels) et luminosité. */
   class Pt(val x: Double, val y: Double, val lum: Double, val cls: Int = 0, val conf: Double = 0.0)
 
-  class Resultat(val obs: IntArray, val nbPieces: Int, val pts: List<Pt> = emptyList())
+  /** pts : pièces sûres ; faibles : détections peu sûres (pièce cachée en partie), qui servent seulement d'indice. */
+  class Resultat(val obs: IntArray, val nbPieces: Int, val pts: List<Pt> = emptyList(), val faibles: List<Pt> = emptyList())
 
   private class Boite(val cx: Float, val cy: Float, val w: Float, val h: Float, val conf: Float, val cls: Int = 0) {
     fun iou(o: Boite): Float {
@@ -116,6 +117,7 @@ class Detecteur(modele: ByteArray) {
     val nc = sortie.size - 4
     val n = sortie[0].size
     val boites = ArrayList<Boite>()
+    val boitesFaibles = ArrayList<Boite>()
     for (i in 0 until n) {
       var m = 0f
       var mc = 0
@@ -126,16 +128,22 @@ class Detecteur(modele: ByteArray) {
         }
       }
       if (m > 0.25f) boites.add(Boite(sortie[0][i], sortie[1][i], sortie[2][i], sortie[3][i], m, mc))
+      else if (m > 0.08f) boitesFaibles.add(Boite(sortie[0][i], sortie[1][i], sortie[2][i], sortie[3][i], m, mc))
     }
     boites.sortByDescending { it.conf }
     val finales = ArrayList<Boite>()
     for (b in boites) if (finales.all { it.iou(b) < 0.5f }) finales.add(b)
+    // détections faibles qui ne recouvrent pas une pièce sûre (une pièce à moitié cachée derrière une autre, par exemple)
+    boitesFaibles.sortByDescending { it.conf }
+    val faiblesB = ArrayList<Boite>()
+    for (b in boitesFaibles) if (finales.all { it.iou(b) < 0.5f } && faiblesB.all { it.iou(b) < 0.5f }) faiblesB.add(b)
 
     // Luminosité de chaque pièce (pour savoir si elle est blanche ou noire)
     val zpx = IntArray(cw * ch)
     zone.getPixels(zpx, 0, cw, 0, 0, cw, ch)
     val pts = ArrayList<Pt>()
-    for (b in finales) {
+    val faibles = ArrayList<Pt>()
+    for ((liste, dest) in listOf(Pair(finales, pts), Pair(faiblesB, faibles))) for (b in liste) {
       val cx = b.cx / s
       val cy = b.cy / s
       val w = b.w / s
@@ -150,10 +158,10 @@ class Detecteur(modele: ByteArray) {
         tot += lum(zpx[yy * cw + xx])
         k++
       }
-      if (k > 0) pts.add(Pt(cx + cx0, cy + cy0 + BASE * h, tot / k, b.cls, b.conf.toDouble()))
+      if (k > 0) dest.add(Pt(cx + cx0, cy + cy0 + BASE * h, tot / k, b.cls, b.conf.toDouble()))
     }
     val obs = observer(pts, coinsPx) ?: IntArray(64)
-    return Resultat(obs, finales.size, pts)
+    return Resultat(obs, finales.size, pts, faibles)
   }
 
   companion object {
@@ -167,6 +175,16 @@ class Detecteur(modele: ByteArray) {
           DoubleArray(pts.size) { pts[it].lum },
       )
     }
+
+    /** Cases où une détection faible (pièce à moitié cachée) a été vue : 1 blanc, 2 noir, 0 rien. */
+    fun observerFaibles(r: Resultat, coinsPx: Array<DoubleArray>): IntArray =
+        Lecteur.occupationFaible(
+            coinsPx,
+            DoubleArray(r.pts.size) { r.pts[it].lum },
+            DoubleArray(r.faibles.size) { r.faibles[it].x },
+            DoubleArray(r.faibles.size) { r.faibles[it].y },
+            DoubleArray(r.faibles.size) { r.faibles[it].lum },
+        )
 
     /** Lecture "souple" : chaque pièce est rattachée à la case attendue la plus proche. */
     fun vue(pts: List<Pt>, coinsPx: Array<DoubleArray>): Lecteur.Vue =
@@ -200,7 +218,7 @@ class Detecteur(modele: ByteArray) {
         var m = 999
         for (a in candidats) {
           var n = 0
-          for (i in 0 until 64) if (o[i] != a[i]) n++
+          for (i in 0 until 64) if (o[i] >= 0 && o[i] != a[i]) n++
           if (n < m) m = n
         }
         return m
