@@ -1382,7 +1382,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       val memeDepart = tri.filter { it.key.startsWith(dep) && it.value - best.value < 3.0 }.map { it.key }
       // (un coup rival ne compte que si sa case de départ est, elle aussi, vide depuis un moment)
       val autres = tri.any { !it.key.startsWith(dep) && it.value - best.value < 3.0 && videeN[Partie.caseDe(it.key.substring(0, 2))] >= 3 }
-      if (autres || memeDepart.size < 2 || memeDepart.size > 6 || videeDepuis(de, camp) < 3) return null
+      if (autres || memeDepart.size < 2 || memeDepart.size > 6 || videeDepuis(de, camp) < 5) return null
       // d'abord les indices : la pièce, même mal reconnue, a souvent été entrevue sur sa case d'arrivée
       val indices = memeDepart.map { Pair(it, indiceN[Partie.caseDe(it.substring(2, 4))]) }.sortedByDescending { it.second }
       // (l'image actuelle doit coller à ce coup : sinon la partie que j'ai en tête est sans doute fausse ailleurs)
@@ -1391,20 +1391,8 @@ class Jeu(app: Application) : AndroidViewModel(app) {
         noter("CUMUL : arrivée mal vue pour $dep, entrevue en ${indices[0].first.substring(2, 4)} (${indices.joinToString { "${it.first.substring(2, 4)}:${it.second}" }})")
         return indices[0].first
       }
-      if (videeDepuis(de, camp) < 6) return null // sans indice, j'attends un peu plus avant de deviner
-      val m = moteur ?: return null
-      var choix: String? = null
-      var mini = Int.MAX_VALUE
-      for (c in memeDepart) {
-        if (!colle(c)) continue
-        val ev = try { m.evaluation(positionDe(coups + c), 120) } catch (e: Exception) { continue }
-        if (ev < mini) { mini = ev; choix = c } // l'adversaire joue ce qui est le pire pour moi
-      }
-      if (choix != null) {
-        noter("CUMUL : arrivée mal vue pour $dep, candidats $memeDepart, je prends $choix (le plus logique)")
-        arriveeDevinee = true
-      }
-      return choix
+      // jamais de coup adverse deviné : si je ne l'ai pas vu clairement, j'attends
+      return null
     }
     val nb = notes.firstOrNull { it.coup == best.key } ?: return null
     if (nb.ecart - extras > 3) return null
