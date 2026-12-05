@@ -224,6 +224,73 @@ class Jeu(app: Application) : AndroidViewModel(app) {
     return v
   }
 
+  private fun couleurDe(c: Char): Int = if (c == '.') 0 else if (Character.isUpperCase(c)) 1 else 2
+
+  private fun peutAller(p: Char, de: Int, vers: Int): Boolean {
+    val dr = vers / 8 - de / 8
+    val dc = vers % 8 - de % 8
+    val ar = Math.abs(dr)
+    val ac = Math.abs(dc)
+    return when (p.lowercaseChar()) {
+      'n' -> ar * ac == 2
+      'k' -> maxOf(ar, ac) == 1 || (ar == 0 && ac == 2)
+      'r' -> dr == 0 || dc == 0
+      'b' -> ar == ac && ar > 0
+      'q' -> dr == 0 || dc == 0 || ar == ac
+      'p' -> ac <= 1 && ar in 1..2 && (if (Character.isUpperCase(p)) dr < 0 else dr > 0)
+      else -> false
+    }
+  }
+
+  /**
+   * Remet la position que j'avais en tête (ref) d'accord avec ce que la caméra voit, en ne se servant que des COULEURS
+   * des cases : une pièce qui a quitté une case va sur une case nouvellement occupée par la même couleur ; une case qui se
+   * vide sans remplaçante = pièce prise. Les types de pièces restent ceux que je connais.
+   */
+  private fun concilier(ref: CharArray, o: IntArray): CharArray? {
+    val res = ref.copyOf()
+    val aEffacer = ArrayList<Int>()
+    val aPoser = ArrayList<Pair<Int, Char>>()
+    for (col in 1..2) {
+      val src = (0 until 64).filter { couleurDe(ref[it]) == col && o[it] != col }
+      val cib = (0 until 64).filter { o[it] == col && couleurDe(ref[it]) != col }
+      if (cib.size > src.size || src.size > 7) return null
+      var meilleur = Int.MAX_VALUE
+      var choix: IntArray? = null
+      val pris = BooleanArray(src.size)
+      val cur = IntArray(cib.size)
+      fun rec(j: Int, cout: Int) {
+        if (cout >= meilleur) return
+        if (j == cib.size) {
+          var total = cout
+          for (i in src.indices) if (!pris[i]) {
+            if (ref[src[i]].lowercaseChar() == 'k') return
+            total += 1
+          }
+          if (total < meilleur) {
+            meilleur = total
+            choix = cur.clone()
+          }
+          return
+        }
+        for (i in src.indices) {
+          if (pris[i]) continue
+          pris[i] = true
+          cur[j] = i
+          rec(j + 1, cout + if (peutAller(ref[src[i]], src[i], cib[j])) 0 else 3)
+          pris[i] = false
+        }
+      }
+      rec(0, 0)
+      val ch = choix ?: return null
+      for (s0 in src) aEffacer.add(s0)
+      for (j in cib.indices) aPoser.add(Pair(cib[j], ref[src[ch[j]]]))
+    }
+    for (i in aEffacer) res[i] = '.'
+    for ((i, p) in aPoser) res[i] = p
+    return if (Lecteur.valide(res)) res else null
+  }
+
   @Volatile private var relectureForcee = false // bouton « Relire le plateau » : on reprend l'échiquier tel qu'il est
   private var lectureVue: String? = null // dernière lecture complète (il en faut 2 identiques)
 
@@ -2000,6 +2067,27 @@ class Jeu(app: Application) : AndroidViewModel(app) {
     if (!autoReprise) {
       statut("Partie terminée. Remets les pièces en place pour une nouvelle partie.")
       return
+    }
+
+    // Relecture forcée : j'ai la partie en tête, je la recale sur les couleurs vues (sans deviner les types de pièces)
+    if (relectureForcee && (coups.isNotEmpty() || baseFen != null)) {
+      try {
+        val ref0 = Partie.depuisFen(m.etat(position())[0])
+        for (c in cas) {
+          var pxT = c.px
+          if (moi == 'b') pxT = arrayOf(pxT[2], pxT[3], pxT[0], pxT[1])
+          pxT = Detecteur.raffine(c.r.pts, pxT, listOf(Partie.occupation(ref0)))
+          val o = Detecteur.observer(c.r.pts, pxT) ?: continue
+          val rec = concilier(ref0, o) ?: continue
+          if (adopter(rec, moi, "C'est repris, j'ai recalé la partie. ")) {
+            rotMem = c.rot
+            coinsSauves = c.rc.coins
+            sauver()
+          }
+          return
+        }
+      } catch (e: Exception) {
+      }
     }
 
     // La partie sauvegardée correspond-elle à ce qu'on voit ? Alors on la reprend.
