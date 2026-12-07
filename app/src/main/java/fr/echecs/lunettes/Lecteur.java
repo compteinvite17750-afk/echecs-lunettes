@@ -85,6 +85,36 @@ public final class Lecteur {
         return r;
     }
 
+    /**
+     * Cases « masquées » : le pied d'une pièce posée là tomberait dans la boîte d'une pièce vue plus près de la caméra.
+     * Si on n'y voit rien, ça ne prouve pas qu'elle est vide (ex. pion a7 caché par la dame en a5).
+     */
+    public static boolean[] masques(double[][] coins, double[] xs, double[] ys, double[] ws, double[] hs) {
+        boolean[] r = new boolean[64];
+        if (!Reglages.MASQUES || coins == null) return r;
+        double[] h = Coins.homographie(coins, Coins.SQ);
+        double[] hi = Coins.homographie(Coins.SQ, coins);
+        if (h == null || hi == null) return r;
+        int[] ax = axeCamera(coins);
+        int n = xs.length;
+        int[] propre = new int[n];
+        for (int i = 0; i < n; i++) propre[i] = caseDe(h, ax, xs[i], ys[i]);
+        for (int s = 0; s < 64; s++) {
+            double cu = s % 8 + 0.5, cv = s / 8 + 0.5;
+            if (ax[0] == 0) cu += ax[1] * decal; else cv += ax[1] * decal;
+            double[] p = Coins.applique(hi, cu, cv);
+            if (p[2] <= 0 || Double.isNaN(p[0])) continue;
+            for (int i = 0; i < n; i++) {
+                if (propre[i] == s || ws[i] <= 0 || hs[i] <= 0) continue;
+                if (Math.abs(p[0] - xs[i]) < 0.42 * ws[i] && p[1] < ys[i] - 0.08 * hs[i] && p[1] > ys[i] - 0.8 * hs[i]) {
+                    r[s] = true;
+                    break;
+                }
+            }
+        }
+        return r;
+    }
+
     /** Case (0..63, ligne 0 = côté du fond) où se trouve le pied d'une pièce, ou -1 si hors de l'échiquier. */
     static int caseDe(double[] versPlateau, double x, double y) {
         return caseDe(versPlateau, new int[]{1, 0}, x, y);
@@ -249,6 +279,8 @@ public final class Lecteur {
         double signe = 1;   // sens (+1 / -1) vers la caméra le long de cet axe
         /** Cases hors du cadre de l'image : ce qu'on y attend n'est pas compté comme manquant. */
         public boolean[] hors = new boolean[64];
+        /** Cases cachées par une pièce plus proche : une pièce attendue là et non vue ne compte presque pas. */
+        public boolean[] masque = new boolean[64];
 
         /** Nombre de pièces attendues sur des cases visibles. */
         public int attenduesVisibles(char[] att) {
@@ -368,7 +400,7 @@ public final class Lecteur {
             double manquantes = 0;
             for (int s = 0; s < 64; s++) {
                 if (att[s] == '.' || occupee[s] || hors[s]) continue;
-                manquantes += cachee(s) ? 0.25 : 1.0; // une pièce cachée derrière une autre n'est pas une vraie erreur
+                manquantes += (cachee(s) || masque[s]) ? 0.25 : 1.0; // une pièce cachée derrière une autre n'est pas une vraie erreur
             }
             return new double[]{(n - nb) + manquantes + 0.5 * mauvais, somme};
         }

@@ -346,6 +346,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
   private var attendMonCoup = false
   private var avisJoue = 0
   private var reecritN = 0
+  private var retourA = 0L
   private val refutes = HashSet<String>() // coups adverses que j'ai dû annuler : je les crois moins la fois suivante
   private var occAvant: IntArray? = null
   private var attenteVaine = 0
@@ -372,7 +373,14 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       }
       chargerModele()
       majPartie()
-      if (moteur != null && detecteur != null) statut("Prêt.")
+      if (moteur != null && detecteur != null) {
+        try {
+          val a = getApplication<Application>()
+          @Suppress("DEPRECATION")
+          noter("VERSION de l'appli : " + a.packageManager.getPackageInfo(a.packageName, 0).versionName)
+        } catch (e: Exception) {}
+        statut("Prêt.")
+      }
     }
   }
 
@@ -1305,6 +1313,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       return true
     }
     if (Reglages.REFUTES) refutes.addAll(enleves)
+    retourA = SystemClock.elapsedRealtime()
     repeat(mk) { coups.removeAt(coups.size - 1) }
     attendMonCoup = false
     coupEnAttente = null
@@ -1476,6 +1485,14 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       reecritN = 0
       noter("RECALAGE forcé : ma partie en mémoire ne colle plus, je prends celle que je vois (commun=$k)")
     }
+    // un coup que je viens d'annuler, ou une annulation il y a moins de 4 s : le suivi ne le remet pas
+    if (Reglages.RECALAGE_STRICT) {
+      if (SystemClock.elapsedRealtime() - retourA < 4000L) return false
+      if (conf.subList(k, conf.size).any { refutes.contains(it) }) {
+        noter("RECALAGE refusé : coup déjà annulé une fois ${conf.subList(k, conf.size)}")
+        return false
+      }
+    }
     // le suivi ne peut ajouter qu'un coup de l'adversaire (mes coups, c'est moi qui les donne)
     try {
       val m1 = moteur
@@ -1495,7 +1512,9 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       }
       val nouvel = try { vue.ecart(Partie.depuisFen(m0.etat(positionDe(conf))[0])) } catch (e: Exception) { 99 }
       val ajout = conf.size - coups.size
-      if (nouvel > 8 || nouvel >= actuel || (ajout >= 2 && nouvel > actuel - 2) || ((remplace || deuxAjouts) && (nouvel > actuel - 3 || nouvel > 5))) {
+      // ajouter un coup adverse sans l'avoir accepté normalement : il faut que l'image colle nettement mieux
+      val faible = Reglages.RECALAGE_STRICT && (nouvel > 2 || nouvel + 2 > actuel)
+      if (nouvel > 8 || nouvel >= actuel || faible || (ajout >= 2 && nouvel > actuel - 2) || ((remplace || deuxAjouts) && (nouvel > actuel - 3 || nouvel > 5))) {
         noter("RECALAGE refusé : l'image ne colle pas (écart suivi=$nouvel, actuel=$actuel), suivi=${conf.takeLast(3)}")
         return false
       }

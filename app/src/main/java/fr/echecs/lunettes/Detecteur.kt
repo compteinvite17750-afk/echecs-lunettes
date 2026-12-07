@@ -33,7 +33,7 @@ class Detecteur(modele: ByteArray) {
   private val nomEntree: String = session.inputNames.first()
 
   /** Pied d'une pièce détectée : position dans l'image (pixels) et luminosité. */
-  class Pt(val x: Double, val y: Double, val lum: Double, val cls: Int = 0, val conf: Double = 0.0)
+  class Pt(val x: Double, val y: Double, val lum: Double, val cls: Int = 0, val conf: Double = 0.0, val w: Double = 0.0, val h: Double = 0.0)
 
   /** pts : pièces sûres ; faibles : détections peu sûres (pièce cachée en partie), qui servent seulement d'indice. */
   class Resultat(val obs: IntArray, val nbPieces: Int, val pts: List<Pt> = emptyList(), val faibles: List<Pt> = emptyList())
@@ -158,7 +158,7 @@ class Detecteur(modele: ByteArray) {
         tot += lum(zpx[yy * cw + xx])
         k++
       }
-      if (k > 0) dest.add(Pt(cx + cx0, cy + cy0 + BASE * h, tot / k, b.cls, b.conf.toDouble()))
+      if (k > 0) dest.add(Pt(cx + cx0, cy + cy0 + BASE * h, tot / k, b.cls, b.conf.toDouble(), w, h))
     }
     val obs = observer(pts, coinsPx) ?: IntArray(64)
     return Resultat(obs, finales.size, pts, faibles)
@@ -168,13 +168,27 @@ class Detecteur(modele: ByteArray) {
     /** Occupation des 64 cases (0 vide, 1 blanc, 2 noir) à partir des pieds de pièces et des 4 coins. */
     fun observer(pts: List<Pt>, coinsPx: Array<DoubleArray>): IntArray? {
       if (Coins.homographie(coinsPx, Coins.SQ) == null) return null
-      return Lecteur.occupation(
+      val obs = Lecteur.occupation(
           coinsPx,
           DoubleArray(pts.size) { pts[it].x },
           DoubleArray(pts.size) { pts[it].y },
           DoubleArray(pts.size) { pts[it].lum },
       )
+      // une case vide derrière une pièce plus proche de la caméra : on ne sait pas (la pièce de derrière peut être cachée)
+      val m = masques(pts, coinsPx)
+      for (s in 0 until 64) if (m[s] && obs[s] == 0) obs[s] = -1
+      return obs
     }
+
+    /** Cases dont le pied est caché par une pièce plus proche (d'après les boîtes détectées). */
+    fun masques(pts: List<Pt>, coinsPx: Array<DoubleArray>): BooleanArray =
+        Lecteur.masques(
+            coinsPx,
+            DoubleArray(pts.size) { pts[it].x },
+            DoubleArray(pts.size) { pts[it].y },
+            DoubleArray(pts.size) { pts[it].w },
+            DoubleArray(pts.size) { pts[it].h },
+        )
 
     /** Cases où une détection faible (pièce à moitié cachée) a été vue : 1 blanc, 2 noir, 0 rien. */
     fun observerFaibles(r: Resultat, coinsPx: Array<DoubleArray>): IntArray =
@@ -188,6 +202,9 @@ class Detecteur(modele: ByteArray) {
 
     /** Lecture "souple" : chaque pièce est rattachée à la case attendue la plus proche. */
     fun vue(pts: List<Pt>, coinsPx: Array<DoubleArray>): Lecteur.Vue =
+        vue0(pts, coinsPx).also { v -> v.masque = masques(pts, coinsPx) }
+
+    private fun vue0(pts: List<Pt>, coinsPx: Array<DoubleArray>): Lecteur.Vue =
         Lecteur.vue(
             coinsPx,
             DoubleArray(pts.size) { pts[it].x },

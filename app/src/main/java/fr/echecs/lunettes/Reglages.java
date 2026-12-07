@@ -59,6 +59,10 @@ public final class Reglages {
     public static final boolean REFUTES = oui("REFUTES", true);
     /** Si ma partie en mémoire est fausse, la version du suivi qui colle nettement mieux la remplace après 6 lectures. */
     public static final boolean REECRITURE = oui("REECRITURE", true);
+    /** Une case vide derrière une pièce plus proche (dans sa boîte) = « je ne sais pas », pas « vide ». */
+    public static final boolean MASQUES = oui("MASQUES", true);
+    /** Le suivi par hypothèses n'ajoute un coup adverse que si l'image colle nettement, jamais juste après une annulation. */
+    public static final boolean RECALAGE_STRICT = oui("RECALAGE_STRICT", true);
     /** (simulation) détail des preuves accumulées dans le journal. */
     public static final boolean DEBUG_CUMUL = oui("DEBUG_CUMUL", false);
 }
