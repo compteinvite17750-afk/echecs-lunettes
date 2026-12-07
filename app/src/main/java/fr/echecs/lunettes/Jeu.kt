@@ -1557,10 +1557,30 @@ class Jeu(app: Application) : AndroidViewModel(app) {
     var dit = ""
     try {
       val m2 = moteur
-      if (m2 != null) for (i in (if (reecrit) maxOf(k, conf.size - 2) else k) until conf.size) {
-        val bAv = Partie.depuisFen(m2.etat(positionDe(conf.subList(0, i)))[0])
-        val camp = m2.etat(positionDe(conf.subList(0, i)))[0].split(" ")[1][0]
-        dit += if (camp == moi) "Tu as joué : ${Partie.decrire(bAv, conf[i])}. " else "Adversaire : ${Partie.decrire(bAv, conf[i])}. "
+      val debut = if (reecrit) maxOf(k, conf.size - 2) else k
+      if (m2 != null) {
+        // je raconte le trajet net de chaque pièce : un aller-retour (coup faux puis défait) ne se dit pas,
+        // et « c6→a5 puis a5→e5 » se dit « c6→e5 »
+        val k0 = maxOf(0, debut - 2)
+        val fen0 = m2.etat(positionDe(conf.subList(0, k0)))[0]
+        val b0 = Partie.depuisFen(fen0)
+        var camp = fen0.split(" ")[1][0]
+        val nets = ArrayList<Array<Any>>() // camp, de, vers, dernier indice
+        for (i in k0 until conf.size) {
+          val c = conf[i]
+          val de = c.substring(0, 2)
+          val prec = nets.lastOrNull { it[0] == camp && it[2] == de }
+          if (prec != null) {
+            prec[2] = c.substring(2, 4)
+            prec[3] = i
+          } else nets.add(arrayOf<Any>(camp, de, c.substring(2, 4), i))
+          camp = if (camp == 'w') 'b' else 'w'
+        }
+        for (n in nets) {
+          if (n[1] == n[2] || (n[3] as Int) < debut) continue
+          val mv = "${n[1]}${n[2]}"
+          dit += if (n[0] == moi) "Tu as joué : ${Partie.decrire(b0, mv)}. " else "Adversaire : ${Partie.decrire(b0, mv)}. "
+        }
       }
     } catch (e: Exception) {}
     coups.clear()
