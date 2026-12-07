@@ -63,6 +63,8 @@ public final class Reglages {
     public static final boolean MASQUES = oui("MASQUES", true);
     /** Le suivi par hypothèses n'ajoute un coup adverse que si l'image colle nettement, jamais juste après une annulation. */
     public static final boolean RECALAGE_STRICT = oui("RECALAGE_STRICT", true);
+    /** Un coup adverse qui défait exactement son coup d'avant = son coup d'avant était faux : je l'enlève, pas de 2e conseil. */
+    public static final boolean FAUX_INVERSE = oui("FAUX_INVERSE", true);
     /** (simulation) détail des preuves accumulées dans le journal. */
     public static final boolean DEBUG_CUMUL = oui("DEBUG_CUMUL", false);
 }

@@ -407,6 +407,39 @@ class Jeu(app: Application) : AndroidViewModel(app) {
         .apply()
   }
 
+  /**
+   * Le « coup » de l'adversaire que je vois est l'inverse exact de son coup d'avant (ex. a8b8 puis b8a8) :
+   * c'est que son coup d'avant était faux (la pièce n'avait jamais bougé). Je l'enlève de la partie, je garde le tien,
+   * et j'attends son vrai coup au lieu de te donner un 2e conseil.
+   */
+  private fun annulerFauxCoup(c: String): Boolean {
+    if (!Reglages.FAUX_INVERSE || coups.size < 2 || c.length < 4) return false
+    val m = moteur ?: return false
+    val prev = coups[coups.size - 2]
+    if (prev.length < 4 || c.substring(0, 2) != prev.substring(2, 4) || c.substring(2, 4) != prev.substring(0, 2)) return false
+    return try {
+      val avant = coups.subList(0, coups.size - 2).toList()
+      val bAv = Partie.depuisFen(m.etat(positionDe(avant))[0])
+      if (bAv[Partie.caseDe(prev.substring(2, 4))] != '.') return false // c'était une prise : pas un simple aller-retour
+      val mien = coups.last()
+      if (!m.coupsLegaux(positionDe(avant)).contains(mien)) return false
+      coups.clear()
+      coups.addAll(avant)
+      coups.add(mien)
+      refutes.add(prev)
+      coupEnAttente = null
+      attendMonCoup = false
+      noter("FAUX COUP enlevé : $prev n'avait pas été joué (je vois $c), je garde ton coup $mien et j'attends l'adversaire")
+      sauver()
+      majPartie()
+      statut("Je m'étais trompé sur le coup d'avant. J'attends l'adversaire.")
+      verifDemandeeA = SystemClock.elapsedRealtime() + 600
+      true
+    } catch (e: Exception) {
+      false
+    }
+  }
+
   private fun positionDe(l: List<String>): String {
     val base = baseFen?.let { "position fen $it" } ?: "position startpos"
     return if (l.isEmpty()) base else "$base moves " + l.joinToString(" ")
@@ -1776,6 +1809,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
             petitEcart = 0
             coinsSauves = rc.coins
             rotMem = choix.rot
+            if (annulerFauxCoup(meilleur.coup)) return
             noter("ADVERSAIRE accepté (votes) : ${meilleur.coup} (écart=$actuel, marge=$marge)")
             coups.add(meilleur.coup)
             sauver()
@@ -1825,6 +1859,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
           rotMem = choix.rot
           coupEnAttente = null
           coupInterditDit = null
+          if (annulerFauxCoup(cc)) return
           noter("ADVERSAIRE accepté (preuve sur plusieurs images) : $cc (écart=$actuel)")
           val devine = arriveeDevinee
           arriveeDevinee = false
@@ -1967,6 +2002,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       coupEnAttente = null
       coupInterditDit = null
       val phrase = Partie.decrire(b, meilleur.coup)
+      if (annulerFauxCoup(meilleur.coup)) return
       noter("ADVERSAIRE accepté : ${meilleur.coup} (écart=$actuel, marge=$marge, fort=$fort, récent=$recent)")
       coups.add(meilleur.coup)
       sauver()
