@@ -65,6 +65,10 @@ public final class Reglages {
     public static final boolean RECALAGE_STRICT = oui("RECALAGE_STRICT", true);
     /** Un coup adverse qui défait exactement son coup d'avant = son coup d'avant était faux : je l'enlève, pas de 2e conseil. */
     public static final boolean FAUX_INVERSE = oui("FAUX_INVERSE", true);
+    /** Ton coup différent de mon conseil : écart 1 au plus (0 pour une prise) et 3 lectures. */
+    public static final boolean AUTRE_STRICT = oui("AUTRE_STRICT", true);
+    /** « Relire le plateau » pendant une partie : je garde l'échiquier suivi et je recale ma mémoire sur les couleurs vues. */
+    public static final boolean RELIRE_SUIVI = oui("RELIRE_SUIVI", true);
     /** (simulation) détail des preuves accumulées dans le journal. */
     public static final boolean DEBUG_CUMUL = oui("DEBUG_CUMUL", false);
 }

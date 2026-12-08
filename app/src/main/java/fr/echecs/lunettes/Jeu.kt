@@ -247,14 +247,27 @@ class Jeu(app: Application) : AndroidViewModel(app) {
    * des cases : une pièce qui a quitté une case va sur une case nouvellement occupée par la même couleur ; une case qui se
    * vide sans remplaçante = pièce prise. Les types de pièces restent ceux que je connais.
    */
-  private fun concilier(ref: CharArray, o: IntArray): CharArray? {
+  /** Le type de la dernière pièce de couleur col (1 blanc, 2 noir) posée sur la case sq dans l'histoire de la partie. */
+  private fun revenantHistoire(): (Int, Int) -> Char? {
+    val m = moteur
+    val boards = ArrayList<CharArray>()
+    try {
+      if (m != null) for (i in coups.size downTo maxOf(0, coups.size - 30)) boards.add(Partie.depuisFen(m.etat(positionDe(coups.subList(0, i)))[0]))
+    } catch (e: Exception) {}
+    return { sq, col -> boards.firstOrNull { couleurDe(it[sq]) == col }?.get(sq)?.takeIf { it.lowercaseChar() != 'k' } }
+  }
+
+  private fun concilier(ref: CharArray, o: IntArray, revenant: ((Int, Int) -> Char?)? = null): CharArray? {
     val res = ref.copyOf()
     val aEffacer = ArrayList<Int>()
     val aPoser = ArrayList<Pair<Int, Char>>()
     for (col in 1..2) {
       val src = (0 until 64).filter { couleurDe(ref[it]) == col && o[it] >= 0 && o[it] != col }
       val cib = (0 until 64).filter { o[it] == col && couleurDe(ref[it]) != col }
-      if (cib.size > src.size || src.size > 7) return null
+      // une pièce vue là où je n'en ai pas, sans pièce de sa couleur qui ait pu y aller : une pièce que j'avais crue prise
+      // (on garde le type qu'elle avait la dernière fois sur cette case)
+      val types = cib.map { revenant?.invoke(it, col) }
+      if ((cib.size > src.size && revenant == null) || src.size > 7 || cib.size > src.size + 2) return null
       var meilleur = Int.MAX_VALUE
       var choix: IntArray? = null
       val pris = BooleanArray(src.size)
@@ -280,17 +293,22 @@ class Jeu(app: Application) : AndroidViewModel(app) {
           rec(j + 1, cout + if (peutAller(ref[src[i]], src[i], cib[j])) 0 else 3)
           pris[i] = false
         }
+        if (types[j] != null) {
+          cur[j] = -1
+          rec(j + 1, cout + 2)
+        }
       }
       rec(0, 0)
       val ch = choix ?: return null
       for (s0 in src) aEffacer.add(s0)
-      for (j in cib.indices) aPoser.add(Pair(cib[j], ref[src[ch[j]]]))
+      for (j in cib.indices) aPoser.add(Pair(cib[j], if (ch[j] < 0) types[j]!! else ref[src[ch[j]]]))
     }
     for (i in aEffacer) res[i] = '.'
     for ((i, p) in aPoser) res[i] = p
     return if (Lecteur.valide(res)) res else null
   }
 
+  private var relireEssais = 0
   @Volatile private var relectureForcee = false // bouton « Relire le plateau » : on reprend l'échiquier tel qu'il est
   private var lectureVue: String? = null // dernière lecture complète (il en faut 2 identiques)
 
@@ -616,9 +634,12 @@ class Jeu(app: Application) : AndroidViewModel(app) {
   fun relireLePlateau() {
     viewModelScope.launch(Dispatchers.Default) {
       relectureForcee = true
+      relireEssais = 0
       tamponLectures.clear()
       autoReprise = true
-      partieActive = false
+      // je garde l'échiquier que je suis (le chercher à neuf peut échouer en fin de partie) : la relecture se fait
+      // dans le suivi, sur les couleurs vues
+      if (!(Reglages.RELIRE_SUIVI && partieActive && (coups.isNotEmpty() || baseFen != null))) partieActive = false
       attendMonCoup = false
       coupEnAttente = null
       incertain = 0
@@ -1146,7 +1167,10 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       if (e < eMeil) { eSecond = eMeil; eMeil = e; meil = mv } else if (e < eSecond) eSecond = e
     }
     val eSans = vue.ecart(bAv) - extras // tu n'as encore rien joué
-    if (meil == null || eMeil > 2 || eMeil > actuel - extras - 2 || eMeil > eSans - 2 || eSecond - eMeil < 1) {
+    // une prise ne change qu'une case de couleur : il faut une image nette (écart 0) ; sinon écart 1 au plus
+    val prise = meil != null && bAv[Partie.caseDe(meil.substring(2, 4))] != '.'
+    val maxE = if (!Reglages.AUTRE_STRICT) 2 else if (prise) 0 else 1
+    if (meil == null || eMeil > maxE || eMeil > actuel - extras - 2 || eMeil > eSans - 2 || eSecond - eMeil < 1) {
       autreCoupN = 0
       autreCoupVu = null
       return false
@@ -1155,7 +1179,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
     autreCoupVu = meil
     noter("AUTRE COUP vu : $meil au lieu de $prop (${autreCoupN}e lecture, écart=$eMeil)")
     // un autre coup que celui que je t'ai conseillé change ma mémoire : il faut le voir deux fois de suite
-    if (autreCoupN < 2) {
+    if (autreCoupN < (if (Reglages.AUTRE_STRICT) 3 else 2)) {
       verifDemandeeA = SystemClock.elapsedRealtime() + 300
       return true
     }
@@ -1732,6 +1756,27 @@ class Jeu(app: Application) : AndroidViewModel(app) {
               " | ms=${SystemClock.elapsedRealtime() - tDebA} plateau=$tPlateauLu${if (plateauRapide) "(rapide)" else ""} conv=$tConv modèle=${det.tpsOrt} prépa=${det.tpsPrep}" +
               " rot=${choix.rot} coins=" + choix.px.joinToString(";") { "${it[0].toInt()},${it[1].toInt()}" })
       // la position est sûre (tout colle) : je règle le décalage des pieds des pièces sur ce que je vois
+      if (relectureForcee && partieActive) {
+        // bouton « Relire le plateau » pendant la partie : je recale ma mémoire sur les couleurs vues
+        relireEssais++
+        try {
+          val rec = concilier(b, r.obs, revenantHistoire())
+          if (rec != null) {
+            if (adopter(rec, moi, "C'est repris, j'ai recalé la partie. ")) {
+              noter("RELECTURE dans le suivi : partie recalée")
+              return
+            }
+          } else if (relireEssais >= 8) {
+            noter("RELECTURE : conciliation impossible, je relis toutes les pièces")
+            if (relireTout(choix, true)) { relectureForcee = false; return }
+          }
+        } catch (e: Exception) {
+          Log.w(TAG, "relecture", e)
+        }
+        if (relireEssais >= 25) relectureForcee = false
+        statut("Je relis l'échiquier, ne touche à rien…")
+        return
+      }
       if (Reglages.DECAL_AUTO && actuel - extras <= 1 && choix.vue.nbPieces() >= attendues - 1 && attendues >= 16 && choix.vue.nbHors() <= 16) {
         val rd = choix.vue.residu(b)
         if (!rd.isNaN()) Lecteur.decal = (Lecteur.decal + 0.3 * rd).coerceIn(-0.15, 0.45)
@@ -1966,7 +2011,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
           val plainte = if (telephone || lectureVideo) 4 else 10
           if (incertain == plainte && coups.size <= 1 && placementAlerte) {
             parle("Remets d'abord les pièces bien en place avant de commencer la partie.")
-          } else if (incertain == plainte) parle("Je ne comprends pas le coup de l'adversaire. Vérifie que ses pièces sont bien dans leur case.")
+          } else if (incertain == plainte) statut("Je ne comprends pas le coup de l'adversaire. Vérifie que ses pièces sont bien dans leur case.")
           if (incertain == plainte * 3) parle("Tape le coup de l'adversaire dans la case en bas de l'écran.")
           verifDemandeeA = SystemClock.elapsedRealtime() + 800
         } else if (petitEcart >= 6 && resynchroniser(choix.vue, meilleur.ecart, extras)) {
@@ -2364,7 +2409,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       val o = Detecteur.observer(r0.pts, pxR) ?: continue
       // pour reconnaître le départ, il faut voir presque tout l'échiquier : au plus 2 rangées ou colonnes hors du cadre,
       // et assez de pièces de chaque camp (une case hors du cadre ne prouve rien)
-      val nHors = o.count { it < 0 }
+      val nHors = Lecteur.horsChamp(pxR).count { it }
       if (nHors > 16 || o.count { it == 1 } < 10 || o.count { it == 2 } < 10) continue
       val eW = Partie.ecart(o, occDepart) + (if (nHors > 0) 1 else 0)
       val eB = Partie.ecart(o, occDepartInv) + (if (nHors > 0) 1 else 0)
@@ -2505,7 +2550,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       }
     }
     for (c in cas) {
-      if (c.r.obs.any { it < 0 }) continue // une partie de l'échiquier est hors du cadre : je ne peux pas tout relire
+      if (Lecteur.horsChamp(c.px).any { it }) continue // une partie de l'échiquier est hors du cadre : je ne peux pas tout relire
       val lu = lectureVotee(c.rot, Detecteur.lire(c.r.pts, c.px))
       for (inverse in listOf(false, true)) {
         val p0 = if (inverse) Lecteur.tourne180(lu) else lu
@@ -2740,7 +2785,6 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       sauver()
       majPartie()
       statut("Tu as joué : $phraseMoi. J'attends l'adversaire.")
-      parle("Tu n'as pas joué le coup prévu. Je m'adapte. J'attends l'adversaire.")
       return true
     }
     val bAlt = Partie.apres(bAvant, seq[0])
