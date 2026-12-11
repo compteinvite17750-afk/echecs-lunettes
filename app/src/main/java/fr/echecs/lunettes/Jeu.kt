@@ -198,14 +198,26 @@ class Jeu(app: Application) : AndroidViewModel(app) {
    * Lecture complète stabilisée : pour chaque case, la pièce la plus souvent lue sur les dernières images, puis un seul roi
    * par camp (le roi est la pièce qui a été le plus souvent lue « roi » parmi celles de sa couleur).
    */
+  private val voteSur = HashMap<Int, Boolean>()
+
   private fun lectureVotee(rot: Int, lu: CharArray): CharArray {
     val q = tamponLectures.getOrPut(rot) { ArrayDeque() }
     q.addLast(lu)
     while (q.size > 12) q.removeFirst()
-    if (q.size < 4) return lu
+    if (q.size < 4) { voteSur[rot] = false; return lu }
     val cnt = Array(64) { HashMap<Char, Int>() }
     for (r in q) for (i in 0 until 64) cnt[i][r[i]] = (cnt[i][r[i]] ?: 0) + 1
     val v = CharArray(64) { i -> cnt[i].maxByOrNull { it.value }!!.key }
+    // lecture sûre : au moins 6 images, et chaque pièce lue avec le même type sur au moins 70 % des images
+    // (sinon un cavalier lu « pion » une fois sur deux passe pour un pion)
+    var douteux = 0
+    for (i in 0 until 64) {
+      if (v[i] == '.') continue
+      val pieces = cnt[i].filterKeys { it != '.' }
+      val tot = pieces.values.sum()
+      if (tot > 0 && (pieces[v[i]] ?: 0) < 0.7 * tot) douteux++
+    }
+    voteSur[rot] = q.size >= 6 && douteux == 0
     for (blanc in listOf(true, false)) {
       val roi = if (blanc) 'K' else 'k'
       val dame = if (blanc) 'Q' else 'q'
@@ -2702,6 +2714,12 @@ class Jeu(app: Application) : AndroidViewModel(app) {
     if (plateau == null || meilleurScore < 6) {
       lectureVue = null
       statut("Je n'arrive pas à reconnaître toutes les pièces.")
+      return
+    }
+    if (Reglages.REPRISE_SURE && ref == null && voteSur[rotChoisie] != true) {
+      // les types de pièces ne sont pas encore sûrs (ex. cavalier lu pion sur certaines images) : je continue à lire
+      lectureVue = null
+      statut("Je lis l'échiquier, regarde-le sans bouger…")
       return
     }
     if (adopter(plateau, joueur, "Partie reconnue. ")) {

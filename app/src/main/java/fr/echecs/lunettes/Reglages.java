@@ -81,6 +81,8 @@ public final class Reglages {
     public static final boolean MOTEUR_GARDE = oui("MOTEUR_GARDE", true);
     /** Lecture de l'échiquier refusée si la position est impossible (pion sur la 1re/8e rangée, rois collés…). */
     public static final boolean POSITION_POSSIBLE = oui("POSITION_POSSIBLE", true);
+    /** Reprise d'une partie par relecture : chaque pièce doit avoir le même type sur 70 % d'au moins 6 images. */
+    public static final boolean REPRISE_SURE = oui("REPRISE_SURE", true);
     /** (simulation) détail des preuves accumulées dans le journal. */
     public static final boolean DEBUG_CUMUL = oui("DEBUG_CUMUL", false);
 }
