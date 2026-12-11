@@ -75,6 +75,8 @@ public final class Reglages {
     public static final boolean IMMOBILE = oui("IMMOBILE", true);
     /** Repérage du plateau hors partie : les pièces prises posées à côté n'empêchent plus de trouver l'échiquier. */
     public static final boolean PRISES_A_COTE = oui("PRISES_A_COTE", true);
+    /** Reprendre une partie en cours (peu de pièces sur l'échiquier) : plus besoin de 10 pièces de chaque camp. */
+    public static final boolean REPRISE_MILIEU = oui("REPRISE_MILIEU", true);
     /** (simulation) détail des preuves accumulées dans le journal. */
     public static final boolean DEBUG_CUMUL = oui("DEBUG_CUMUL", false);
 }

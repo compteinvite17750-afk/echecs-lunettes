@@ -2509,10 +2509,17 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       // pour reconnaître le départ, il faut voir presque tout l'échiquier : au plus 2 rangées ou colonnes hors du cadre,
       // et assez de pièces de chaque camp (une case hors du cadre ne prouve rien)
       val nHors = Lecteur.horsChamp(pxR).count { it }
-      if (nHors > 16 || o.count { it == 1 } < 10 || o.count { it == 2 } < 10) continue
+      val assezDepart = o.count { it == 1 } >= 10 && o.count { it == 2 } >= 10
+      if (Reglages.REPRISE_MILIEU) {
+        // reprise d'une partie en cours (milieu ou fin de partie, pièces prises posées à côté) : l'échiquier vu sert aussi
+        // quand il reste peu de pièces ; seule la reconnaissance du DÉPART demande 10 pièces de chaque camp
+        if (nHors > 16 || o.count { it == 1 } < 1 || o.count { it == 2 } < 1) continue
+        cas.add(Cas(rot, rc1, pxR, Detecteur.Resultat(o, r0.nbPieces, r0.pts)))
+        if (!assezDepart) continue
+      } else if (nHors > 16 || !assezDepart) continue
       val eW = Partie.ecart(o, occDepart) + (if (nHors > 0) 1 else 0)
       val eB = Partie.ecart(o, occDepartInv) + (if (nHors > 0) 1 else 0)
-      cas.add(Cas(rot, rc1, pxR, Detecteur.Resultat(o, r0.nbPieces, r0.pts)))
+      if (!Reglages.REPRISE_MILIEU) cas.add(Cas(rot, rc1, pxR, Detecteur.Resultat(o, r0.nbPieces, r0.pts)))
       if (minOf(eW, eB) <= 3) {
         // nouvelle partie : les pièces sont en position de départ.
         // Le côté de l'échiquier le plus proche de la caméra (bas de l'image) est le mien : avec le plateau lu
