@@ -372,6 +372,8 @@ class Jeu(app: Application) : AndroidViewModel(app) {
   private val histoMeil = ArrayList<Triple<Long, String, Int>>()
   // lectures nettes où « rien n'a bougé » colle aussi bien que le meilleur coup (horodatées), et 1re fois où chaque coup a été lu
   private val calmes = ArrayList<Long>()
+  // indices (dans coups) des coups adverses validés de justesse (lecture peu nette, preuve sur plusieurs images, recalage)
+  private val faiblesIdx = HashSet<Int>()
   private val candPremier = HashMap<String, Long>()
   // la partie s'est terminée (mat ou pat) : relancer l'appli ou « Relire le plateau » repart sur une nouvelle partie
   @Volatile private var partieFinie = false
@@ -452,6 +454,13 @@ class Jeu(app: Application) : AndroidViewModel(app) {
     val m = moteur ?: return false
     val prev = coups[coups.size - 2]
     if (prev.length < 4 || c.substring(0, 2) != prev.substring(2, 4) || c.substring(2, 4) != prev.substring(0, 2)) return false
+    // un vrai aller-retour existe (ex. le roi revient pour sortir d'un échec) : je ne doute que d'un coup validé de justesse
+    if (Reglages.INVERSE_PRUDENT) {
+      if (!faiblesIdx.contains(coups.size - 2)) return false
+      try {
+        if (m.etat(position())[1] == "1") return false // il est en échec : revenir en arrière est un vrai coup
+      } catch (e: Exception) { return false }
+    }
     return try {
       // coups = [..., mon coup d'avant, son faux coup (prev), mon coup conseillé (mien)]
       val avant = coups.subList(0, coups.size - 2).toList()
@@ -524,6 +533,90 @@ class Jeu(app: Application) : AndroidViewModel(app) {
   private var diagDemA = 0L
   private var relancesVues = 0
 
+  /**
+   * Roque mal vu : le roi qui arrive en c8/g8 est souvent caché par les pièces de devant, et « la tour va en d8/c8 »
+   * explique alors presque aussi bien l'image. Quand le roque est possible et colle presque aussi bien (1 case de plus
+   * au plus) qu'un coup de cette tour depuis son coin, je mets le roque devant.
+   */
+  private fun preferRoque(notes: List<Partie.Note>, b: CharArray): List<Partie.Note> {
+    if (!Reglages.ROQUE_PREFERE || notes.isEmpty()) return notes
+    val n0 = notes[0]
+    val c = n0.coup
+    if (c.length < 4) return notes
+    val coins = mapOf("a8" to "e8c8", "h8" to "e8g8", "a1" to "e1c1", "h1" to "e1g1")
+    val roque = coins[c.substring(0, 2)] ?: return notes
+    val de = Partie.caseDe(c.substring(0, 2))
+    if (b[de].lowercaseChar() != 'r') return notes
+    val i = notes.indexOfFirst { it.coup == roque }
+    if (i <= 0 || notes[i].ecart > n0.ecart + 1) return notes
+    val l = ArrayList<Partie.Note>(notes.size)
+    l.add(Partie.Note(n0.ecart, roque, n0.fin - 0.01))
+    l.add(Partie.Note(n0.ecart + 1, c, n0.fin + 1.0))
+    for ((j, n) in notes.withIndex()) if (j != 0 && j != i) l.add(n)
+    l.sortWith(compareBy<Partie.Note>({ it.ecart }, { it.fin }))
+    return l
+  }
+
+  private var retypeA = 0L
+
+  /**
+   * Partie reprise par relecture de l'échiquier (types de pièces lus de loin, parfois faux : dame lue pion…).
+   * Le coup de l'adversaire ne s'explique pas : j'essaie de changer le type d'UNE de ses pièces, et je garde le
+   * changement si un coup de cette pièce explique alors presque parfaitement l'image.
+   */
+  private fun retyper(b: CharArray, obs: IntArray, extras: Int, trait: Char): Boolean {
+    if (!Reglages.RETYPER || lectureVideo || baseFen == null) return false
+    val m = moteur ?: return false
+    val maintenant = SystemClock.elapsedRealtime()
+    if (maintenant - retypeA < 2000L) return false
+    retypeA = maintenant
+    val blanc = trait == 'w'
+    var bestE = Int.MAX_VALUE
+    var best: CharArray? = null
+    var bestCoup = ""
+    var bestCase = -1
+    var nbBons = 0
+    try {
+      val e0 = Partie.classe(b, m.coupsLegaux("position fen " + Lecteur.fen(b, trait)), obs).firstOrNull()?.ecart ?: 99
+      for (sq in 0 until 64) {
+        val p = b[sq]
+        if (p == '.' || p.lowercaseChar() == 'k' || Character.isUpperCase(p) != blanc) continue
+        for (t in "qrbnp") {
+          if (t == p.lowercaseChar()) continue
+          if (t == 'p' && (sq < 8 || sq >= 56)) continue
+          val b2 = b.copyOf()
+          b2[sq] = if (blanc) t.uppercaseChar() else t
+          if (!Lecteur.valide(b2)) continue
+          val leg = m.coupsLegaux("position fen " + Lecteur.fen(b2, trait)).filter { Partie.caseDe(it.substring(0, 2)) == sq }
+          if (leg.isEmpty()) continue
+          val n = Partie.classe(b2, leg, obs)[0]
+          if (n.ecart - extras > 1 || n.ecart > e0 - 3) continue
+          if (n.ecart < bestE) { bestE = n.ecart; best = b2; bestCoup = n.coup; bestCase = sq; nbBons = 1 }
+          else if (n.ecart == bestE) nbBons++
+        }
+      }
+      val b2 = best ?: return false
+      if (nbBons > 1) {
+        noter("TYPE douteux : plusieurs pièces possibles pour expliquer l'image, je ne change rien")
+        return false
+      }
+      val nomCase = "${'a' + bestCase % 8}${8 - bestCase / 8}"
+      val fen = Lecteur.fen(b2, trait)
+      noter("TYPE CORRIGÉ : en $nomCase ce n'est pas ${nomPiece(b[bestCase].lowercaseChar())} mais ${nomPiece(b2[bestCase].lowercaseChar())} (coup vu : $bestCoup, écart $bestE au lieu de $e0) -> $fen")
+      baseFen = fen
+      coups.clear()
+      faiblesIdx.clear()
+      coupEnAttente = null
+      sauver()
+      majPartie()
+      parle("Je m'étais trompée sur une pièce : en $nomCase, c'est ${nomPiece(b2[bestCase].lowercaseChar())}.")
+      verifDemandeeA = SystemClock.elapsedRealtime() + 300
+      return true
+    } catch (e: Exception) {
+      return false
+    }
+  }
+
   /** Fin de partie : la partie n'est plus gardée en mémoire pour un redémarrage (relancer = nouvelle partie). */
   private fun finirPartie() {
     if (!Reglages.FIN_NOUVELLE) return
@@ -534,7 +627,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
 
   /** Oublie la partie finie : on attend une nouvelle partie (pièces en position de départ). */
   private fun oublierPartieFinie() {
-    coups.clear(); refutes.clear()
+    coups.clear(); refutes.clear(); faiblesIdx.clear()
     baseFen = null
     partieActive = false
     partieFinie = false
@@ -755,7 +848,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       placementAlerte = false
       annonceApresPlacement = null
       departVerifs = 0
-      coups.clear(); refutes.clear()
+      coups.clear(); refutes.clear(); faiblesIdx.clear()
       partieFinie = false
       baseFen = null
       partieActive = true
@@ -1674,6 +1767,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
         return false
       }
     }
+    for (i in k until conf.size) faiblesIdx.add(i) // coups venus d'un recalage : validés de justesse
     noter("RECALAGE sur le suivi : ${conf.size} coups (avant : ${coups.size}), dernier : ${conf.takeLast(3)}${if (remplace) " (mon conseil ${coups.last()} remplacé)" else ""}${if (deuxAjouts) " (2 coups ajoutés)" else ""}")
     // ce que je dis : le coup que tu as vraiment joué (si ce n'est pas mon conseil), puis celui de l'adversaire
     var dit = ""
@@ -1802,7 +1896,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
         val r1 = Detecteur.Resultat(Detecteur.observer(r0.pts, px1) ?: r0.obs, r0.nbPieces, r0.pts, r0.faibles)
         val vue1 = Detecteur.vue(r0.pts, px1)
         val act1 = vue1.ecart(b)
-        val notes1 = Lecteur.classeSouple(vue1, b, legaux)
+        val notes1 = preferRoque(Lecteur.classeSouple(vue1, b, legaux), b)
         val q = minOf(act1, notes1[0].ecart)
         if (meil == null || q < meil.qualite) meil = Lecture(rot, im, px1, rc1, r1, act1, notes1, q, r0.obs, vue1)
         if (q <= 6) break
@@ -2031,6 +2125,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
           coupInterditDit = null
           if (annulerFauxCoup(cc, r.obs)) return
           noter("ADVERSAIRE accepté (preuve sur plusieurs images) : $cc (écart=$actuel)")
+          faiblesIdx.add(coups.size)
           val devine = arriveeDevinee
           arriveeDevinee = false
           coups.add(cc)
@@ -2107,6 +2202,10 @@ class Jeu(app: Application) : AndroidViewModel(app) {
             incertain = 0
             return
           }
+          if (incertain >= 3 && retyper(b, r.obs, extras, trait)) {
+            incertain = 0
+            return
+          }
           if (incertain >= 4 && relireTout(choix, incertain >= 12)) {
             incertain = 0
             return
@@ -2180,6 +2279,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       val phrase = Partie.decrire(b, meilleur.coup)
       if (annulerFauxCoup(meilleur.coup, r.obs)) return
       noter("ADVERSAIRE accepté : ${meilleur.coup} (écart=$actuel, marge=$marge, fort=$fort, récent=$recent)")
+      if (!fort) faiblesIdx.add(coups.size) else faiblesIdx.remove(coups.size)
       coups.add(meilleur.coup)
       sauver()
       enregistrer(imgOk, m.etat(position())[0], px, coups.size)
@@ -2815,7 +2915,25 @@ class Jeu(app: Application) : AndroidViewModel(app) {
     incertain = 0
     sauver()
     majPartie()
-    proposer(intro, intro)
+    var dire = intro
+    if (Reglages.DIRE_PIECES) {
+      // je dis les pièces lues (hors pions et rois) : si une est fausse, tu le vois tout de suite
+      val l = ArrayList<String>()
+      for (camp in listOf(true, false)) {
+        val parts = ArrayList<String>()
+        for (sq in 0 until 64) {
+          val p = plateau[sq]
+          if (p == '.' || Character.isUpperCase(p) != camp || p.lowercaseChar() == 'p' || p.lowercaseChar() == 'k') continue
+          parts.add(nomPiece(p.lowercaseChar()).substringAfter(' ') + " en ${'a' + sq % 8}${8 - sq / 8}")
+        }
+        if (parts.isNotEmpty()) l.add((if (camp) "Blancs : " else "Noirs : ") + parts.joinToString(", "))
+      }
+      if (l.isNotEmpty()) {
+        noter("PIÈCES LUES : " + l.joinToString(". "))
+        dire = intro + "Je vois. " + l.joinToString(". ") + ". Si une pièce est fausse, appuie sur Relire le plateau. "
+      }
+    }
+    proposer(intro, dire)
     return true
   }
 

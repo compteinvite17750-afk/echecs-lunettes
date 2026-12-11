@@ -83,6 +83,14 @@ public final class Reglages {
     public static final boolean POSITION_POSSIBLE = oui("POSITION_POSSIBLE", true);
     /** Reprise d'une partie par relecture : chaque pièce doit avoir le même type sur 70 % d'au moins 6 images. */
     public static final boolean REPRISE_SURE = oui("REPRISE_SURE", true);
+    /** Aller-retour d'une pièce adverse : je ne le prends pour une erreur que si le coup d'avant était validé de justesse, et jamais pour sortir d'un échec. */
+    public static final boolean INVERSE_PRUDENT = oui("INVERSE_PRUDENT", true);
+    /** Roque presque aussi probable qu'un coup de la tour depuis son coin : je choisis le roque. */
+    public static final boolean ROQUE_PREFERE = oui("ROQUE_PREFERE", true);
+    /** Partie reprise par relecture : si un coup ne s'explique pas, j'essaie de changer le type d'une pièce adverse mal lue. */
+    public static final boolean RETYPER = oui("RETYPER", true);
+    /** Reprise par relecture : je dis les pièces lues (hors pions) pour que tu vérifies. */
+    public static final boolean DIRE_PIECES = oui("DIRE_PIECES", true);
     /** (simulation) détail des preuves accumulées dans le journal. */
     public static final boolean DEBUG_CUMUL = oui("DEBUG_CUMUL", false);
 }

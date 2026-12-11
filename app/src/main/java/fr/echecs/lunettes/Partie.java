@@ -77,8 +77,8 @@ public final class Partie {
         public final String coup;
         /** Même chose sans arrondi, distances comprises : sert à départager deux coups proches. */
         public final double fin;
-        Note(int e, String c) { ecart = e; coup = c; fin = e; }
-        Note(int e, String c, double f) { ecart = e; coup = c; fin = f; }
+        public Note(int e, String c) { ecart = e; coup = c; fin = e; }
+        public Note(int e, String c, double f) { ecart = e; coup = c; fin = f; }
     }
 
     /** Coups légaux classés du plus probable au moins probable. */
