@@ -358,6 +358,11 @@ class Jeu(app: Application) : AndroidViewModel(app) {
   private var coupEnAttente: String? = null
   private var confirmeCoup = 0
   private val histoMeil = ArrayList<Triple<Long, String, Int>>()
+  // lectures nettes où « rien n'a bougé » colle aussi bien que le meilleur coup (horodatées), et 1re fois où chaque coup a été lu
+  private val calmes = ArrayList<Long>()
+  private val candPremier = HashMap<String, Long>()
+  // la partie s'est terminée (mat ou pat) : relancer l'appli ou « Relire le plateau » repart sur une nouvelle partie
+  @Volatile private var partieFinie = false
   private var histoNb = -1
   private var contreCoup = 0 // lectures qui montrent la position d'avant pendant qu'un coup est en attente
   private var incertain = 0
@@ -418,9 +423,9 @@ class Jeu(app: Application) : AndroidViewModel(app) {
   private fun sauver() {
     prefs
         .edit()
-        .putString("coups", coups.joinToString(" "))
+        .putString("coups", if (partieFinie && Reglages.FIN_NOUVELLE) "" else coups.joinToString(" "))
         .putString("moi", moi.toString())
-        .putString("base", baseFen ?: "")
+        .putString("base", if (partieFinie && Reglages.FIN_NOUVELLE) "" else (baseFen ?: ""))
         .putString("coins", coinsSauves?.joinToString(",") { "${it[0]},${it[1]}" })
         .apply()
   }
@@ -430,32 +435,104 @@ class Jeu(app: Application) : AndroidViewModel(app) {
    * c'est que son coup d'avant était faux (la pièce n'avait jamais bougé). Je l'enlève de la partie, je garde le tien,
    * et j'attends son vrai coup au lieu de te donner un 2e conseil.
    */
-  private fun annulerFauxCoup(c: String): Boolean {
+  private fun annulerFauxCoup(c: String, obs: IntArray? = null): Boolean {
     if (!Reglages.FAUX_INVERSE || coups.size < 2 || c.length < 4) return false
     val m = moteur ?: return false
     val prev = coups[coups.size - 2]
     if (prev.length < 4 || c.substring(0, 2) != prev.substring(2, 4) || c.substring(2, 4) != prev.substring(0, 2)) return false
     return try {
+      // coups = [..., mon coup d'avant, son faux coup (prev), mon coup conseillé (mien)]
       val avant = coups.subList(0, coups.size - 2).toList()
-      val bAv = Partie.depuisFen(m.etat(positionDe(avant))[0])
+      val etatAv = m.etat(positionDe(avant))[0]
+      val bAv = Partie.depuisFen(etatAv)
       if (bAv[Partie.caseDe(prev.substring(2, 4))] != '.') return false // c'était une prise : pas un simple aller-retour
+      val trait = etatAv.split(" ").getOrNull(1)?.getOrNull(0) ?: return false // l'adversaire (il n'a pas encore joué)
       val mien = coups.last()
-      if (!m.coupsLegaux(positionDe(avant)).contains(mien)) return false
-      coups.clear()
-      coups.addAll(avant)
-      coups.add(mien)
+      // as-tu déjà joué mon conseil sur l'échiquier ? (dans ce cas tu as joué 2 fois de suite à cause de mon erreur)
+      val de = Partie.caseDe(mien.substring(0, 2))
+      val vers = Partie.caseDe(mien.substring(2, 4))
+      val piece = bAv[de]
+      val pion = piece == 'P' || piece == 'p'
+      val special = mien.length > 4 || ((piece == 'K' || piece == 'k') && Math.abs((de % 8) - (vers % 8)) == 2) ||
+          (pion && (de % 8) != (vers % 8) && bAv[vers] == '.')
+      val bMien = bAv.copyOf()
+      bMien[vers] = piece
+      bMien[de] = '.'
+      var joue = false
+      if (obs != null && !special && piece != '.') {
+        val eAv = Partie.ecart(obs, Partie.occupation(bAv))
+        val eMien = Partie.ecart(obs, Partie.occupation(bMien))
+        joue = eMien < eAv
+      }
       refutes.add(prev)
       coupEnAttente = null
       attendMonCoup = false
-      noter("FAUX COUP enlevé : $prev n'avait pas été joué (je vois $c), je garde ton coup $mien et j'attends l'adversaire")
+      if (joue) {
+        val fen = Lecteur.fen(bMien, trait)
+        if (m.coupsLegaux("position fen $fen").isEmpty()) return false
+        baseFen = fen
+        coups.clear()
+        noter("FAUX COUP enlevé : $prev n'avait pas été joué (je vois $c). Tu as déjà joué $mien : je repars de l'échiquier réel ($fen), j'attends l'adversaire")
+        parle("Je me suis trompée, l'adversaire n'avait pas joué. J'attends son coup.")
+      } else {
+        coups.clear()
+        coups.addAll(avant)
+        noter("FAUX COUP enlevé : $prev n'avait pas été joué (je vois $c). Tu n'as pas encore joué $mien : je l'enlève, j'attends l'adversaire")
+        parle("Je me suis trompée, l'adversaire n'a pas joué. Ne joue pas ce coup, attends son coup.")
+      }
       sauver()
       majPartie()
-      statut("Je m'étais trompé sur le coup d'avant. J'attends l'adversaire.")
+      statut("Je m'étais trompée : l'adversaire n'avait pas joué. J'attends son coup.")
       verifDemandeeA = SystemClock.elapsedRealtime() + 600
       true
     } catch (e: Exception) {
       false
     }
+  }
+
+  /**
+   * Des lectures nettes montrent encore que rien n'a bougé depuis qu'on a vu ce coup pour la 1re fois (ex. la tour
+   * semble aller en f7 sur une image sur deux) : je ne valide pas, même après une longue attente. Il faut ~8 s sans
+   * aucune lecture « rien n'a bougé » pour que le coup passe.
+   */
+  private fun immobileRecent(coup: String): Boolean {
+    if (!Reglages.IMMOBILE || lectureVideo) return false
+    val premier = candPremier[coup] ?: return false
+    val apres = calmes.count { it >= premier }
+    val dernier = calmes.lastOrNull() ?: return false
+    val maintenant = SystemClock.elapsedRealtime()
+    val bloque = apres >= 2 && maintenant - dernier < 8000L
+    if (bloque && maintenant - immobileNoteA > 3000L) {
+      immobileNoteA = maintenant
+      noter("IMMOBILE : $coup pas validé, $apres lecture(s) nette(s) « rien n'a bougé » depuis (il y a ${(maintenant - dernier) / 1000} s)")
+    }
+    return bloque
+  }
+  private var immobileNoteA = 0L
+
+  /** Fin de partie : la partie n'est plus gardée en mémoire pour un redémarrage (relancer = nouvelle partie). */
+  private fun finirPartie() {
+    if (!Reglages.FIN_NOUVELLE) return
+    partieFinie = true
+    noter("FIN DE PARTIE : relancer l'appli ou « Relire le plateau » démarrera une nouvelle partie")
+    sauver()
+  }
+
+  /** Oublie la partie finie : on attend une nouvelle partie (pièces en position de départ). */
+  private fun oublierPartieFinie() {
+    coups.clear(); refutes.clear()
+    baseFen = null
+    partieActive = false
+    partieFinie = false
+    placementVu.clear()
+    placementDit.clear()
+    placementAlerte = false
+    annonceApresPlacement = null
+    departVerifs = 0
+    histoMeil.clear(); calmes.clear(); candPremier.clear()
+    sauver()
+    majPartie()
+    noter("NOUVELLE PARTIE après la fin de la précédente : j'attends les pièces en position de départ")
   }
 
   private fun positionDe(l: List<String>): String {
@@ -637,6 +714,10 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       relireEssais = 0
       tamponLectures.clear()
       autoReprise = true
+      if (partieFinie && Reglages.FIN_NOUVELLE) {
+        // la partie est finie : je repars sur une nouvelle partie (j'attends les pièces en position de départ)
+        oublierPartieFinie()
+      }
       // je garde l'échiquier que je suis (le chercher à neuf peut échouer en fin de partie) : la relecture se fait
       // dans le suivi, sur les couleurs vues
       if (!(Reglages.RELIRE_SUIVI && partieActive && (coups.isNotEmpty() || baseFen != null))) partieActive = false
@@ -661,6 +742,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       annonceApresPlacement = null
       departVerifs = 0
       coups.clear(); refutes.clear()
+      partieFinie = false
       baseFen = null
       partieActive = true
       autoReprise = true
@@ -762,6 +844,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       partieActive = false
       autoReprise = false
       estimerNiveau()
+      finirPartie()
       return true
     }
     val coup = m.meilleurCoup(pos, TEMPS_MOTEUR) ?: return true
@@ -798,6 +881,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       partieActive = false
       autoReprise = false
       estimerNiveau()
+      finirPartie()
     }
     val suite =
         when {
@@ -1784,10 +1868,17 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       nbRecents.addLast(choix.vue.nbPieces())
       while (nbRecents.size > 12) nbRecents.removeFirst()
       // historique des meilleurs coups lus (pour repérer deux coups qui se disputent la même lecture)
-      if (histoNb != coups.size) { histoMeil.clear(); histoNb = coups.size }
+      if (histoNb != coups.size) { histoMeil.clear(); calmes.clear(); candPremier.clear(); histoNb = coups.size }
       run {
         val tH = SystemClock.elapsedRealtime()
         histoMeil.add(Triple(tH, meilleur.coup, meilleur.ecart - extras))
+        if (!candPremier.containsKey(meilleur.coup)) candPremier[meilleur.coup] = tH
+        // lecture nette (toutes les pièces vues ou presque) où la position actuelle colle au moins aussi bien que le meilleur coup :
+        // c'est la preuve que rien n'a bougé
+        if (actuel <= meilleur.ecart && choix.vue.nbPieces() >= attendues - 1) {
+          calmes.add(tH)
+          while (calmes.size > 40) calmes.removeAt(0)
+        }
         while (histoMeil.size > 14 || (histoMeil.isNotEmpty() && tH - histoMeil[0].first > 9000L)) histoMeil.removeAt(0)
       }
       // l'échiquier n'est pas (ou mal) dans l'image (tête tournée, main devant) : je ne conclus rien, j'attends
@@ -1874,7 +1965,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
             petitEcart = 0
             coinsSauves = rc.coins
             rotMem = choix.rot
-            if (annulerFauxCoup(meilleur.coup)) return
+            if (annulerFauxCoup(meilleur.coup, r.obs)) return
             noter("ADVERSAIRE accepté (votes) : ${meilleur.coup} (écart=$actuel, marge=$marge)")
             coups.add(meilleur.coup)
             sauver()
@@ -1916,7 +2007,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       // une case qui s'est vidée (on y voyait la pièce sur les images d'avant) + le coup qui l'explique le mieux sur la durée
       if (!lectureVideo && Reglages.CUMUL) {
         val cc = cumuler(b, notes, actuelFin, r.obs, Detecteur.observerFaibles(r, px), attendues, choix.vue.nbPieces(), trait, extras)
-        if (cc != null && !plausible && !attendMonCoup) {
+        if (cc != null && !plausible && !attendMonCoup && !immobileRecent(cc)) {
           attendMonCoup = false
           incertain = 0
           petitEcart = 0
@@ -1924,7 +2015,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
           rotMem = choix.rot
           coupEnAttente = null
           coupInterditDit = null
-          if (annulerFauxCoup(cc)) return
+          if (annulerFauxCoup(cc, r.obs)) return
           noter("ADVERSAIRE accepté (preuve sur plusieurs images) : $cc (écart=$actuel)")
           val devine = arriveeDevinee
           arriveeDevinee = false
@@ -2054,6 +2145,12 @@ class Jeu(app: Application) : AndroidViewModel(app) {
         val rivalN = rivaux.values.maxOrNull() ?: 0
         val monN = histoMeil.count { it.second == meilleur.coup }
         val ambigu = rivalN >= 2 && !(delaiConf > 6000L && monN >= 2 * rivalN)
+        val immobile = immobileRecent(meilleur.coup)
+        if (immobile) {
+          statut("Je ne suis pas sûre que l'adversaire ait joué. Je vérifie…")
+          verifDemandeeA = SystemClock.elapsedRealtime() + 300
+          return
+        }
         if (ambigu) noter("AMBIGU : ${meilleur.coup} (x$monN) contre ${rivaux.maxByOrNull { it.value }?.key} (x$rivalN), j'attends")
         if (!mainDessus && !ambigu) confirmeCoup++
         // lecture nette (toutes les pièces vues, le coup colle presque parfaitement) : moins d'attente
@@ -2067,7 +2164,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       coupEnAttente = null
       coupInterditDit = null
       val phrase = Partie.decrire(b, meilleur.coup)
-      if (annulerFauxCoup(meilleur.coup)) return
+      if (annulerFauxCoup(meilleur.coup, r.obs)) return
       noter("ADVERSAIRE accepté : ${meilleur.coup} (écart=$actuel, marge=$marge, fort=$fort, récent=$recent)")
       coups.add(meilleur.coup)
       sauver()
@@ -2203,7 +2300,9 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       }
       // au départ d'une partie, toutes les pièces sont sur le plateau : un quadrillage qui n'en contient que la moitié est faux
       if (res != null && res.v >= Lattice.SEUIL &&
-          (partieActive || doute || pieds.size < 12 || fractionDedans(res.px, pieds) >= 0.6)) {
+          (partieActive || doute || pieds.size < 12 || fractionDedans(res.px, pieds) >= 0.6 ||
+              // pièces prises posées à côté de l'échiquier (fin de partie) : assez de pièces dans le quadrillage suffit
+              (Reglages.PRISES_A_COTE && fractionDedans(res.px, pieds) * pieds.size >= 10 && fractionDedans(res.px, pieds) >= 0.3))) {
         var fr = Array(4) { doubleArrayOf(res.px[it][0] / g.w, res.px[it][1] / g.h) }
         if (qs != null) fr = aligner(fr, qs)
         if (qs != null && !doute && ecartCoins(fr, qs, img) > 0.7) {
@@ -2449,7 +2548,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
         departVerifs = 0
         rotMem = rotOk
         coinsSauves = rcOk.coins
-        partieActive = true
+        partieActive = true; partieFinie = false
         autoReprise = true
         attendMonCoup = false
         coupEnAttente = null
@@ -2522,7 +2621,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
             relectureForcee = false
             rotMem = c.rot
             coinsSauves = c.rc.coins
-            partieActive = true
+            partieActive = true; partieFinie = false
             incertain = 0
             lectureVue = null
             statut("Partie reprise.")
@@ -2671,7 +2770,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       return false
     }
     moi = joueur
-    partieActive = true
+    partieActive = true; partieFinie = false
     autoReprise = true
     attendMonCoup = false
     coupEnAttente = null

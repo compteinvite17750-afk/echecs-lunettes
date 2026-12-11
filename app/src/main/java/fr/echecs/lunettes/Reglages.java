@@ -69,6 +69,12 @@ public final class Reglages {
     public static final boolean AUTRE_STRICT = oui("AUTRE_STRICT", true);
     /** « Relire le plateau » pendant une partie : je garde l'échiquier suivi et je recale ma mémoire sur les couleurs vues. */
     public static final boolean RELIRE_SUIVI = oui("RELIRE_SUIVI", true);
+    /** Partie finie (mat/pat) : relancer l'appli ou « Relire le plateau » démarre une nouvelle partie. */
+    public static final boolean FIN_NOUVELLE = oui("FIN_NOUVELLE", true);
+    /** Coup adverse peu net : refusé tant que des lectures nettes montrent encore « rien n'a bougé » (même après une longue attente). */
+    public static final boolean IMMOBILE = oui("IMMOBILE", true);
+    /** Repérage du plateau hors partie : les pièces prises posées à côté n'empêchent plus de trouver l'échiquier. */
+    public static final boolean PRISES_A_COTE = oui("PRISES_A_COTE", true);
     /** (simulation) détail des preuves accumulées dans le journal. */
     public static final boolean DEBUG_CUMUL = oui("DEBUG_CUMUL", false);
 }
