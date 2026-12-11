@@ -227,7 +227,14 @@ public final class Lecteur {
                 if (blanc) pb++; else pn++;
             }
         }
-        return rb == 1 && rn == 1 && pb <= 8 && pn <= 8 && tb <= 16 && tn <= 16;
+        if (!(rb == 1 && rn == 1 && pb <= 8 && pn <= 8 && tb <= 16 && tn <= 16)) return false;
+        if (Reglages.POSITION_POSSIBLE) {
+            // deux rois collés : position impossible (Stockfish peut se bloquer dessus)
+            int kb = -1, kn = -1;
+            for (int i = 0; i < 64; i++) { if (b[i] == 'K') kb = i; if (b[i] == 'k') kn = i; }
+            if (Math.abs(kb / 8 - kn / 8) <= 1 && Math.abs(kb % 8 - kn % 8) <= 1) return false;
+        }
+        return true;
     }
 
     /** FEN d'une position ; trait = 'w' ou 'b'. Les roques sont autorisés quand roi et tour sont à leur place. */

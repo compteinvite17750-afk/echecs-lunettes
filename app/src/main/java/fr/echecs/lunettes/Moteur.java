@@ -11,11 +11,19 @@ import java.util.List;
 /** Dialogue avec Stockfish (protocole UCI). */
 public final class Moteur {
 
-    private final Process proc;
-    private final BufferedWriter out;
-    private final BufferedReader in;
+    private Process proc;
+    private BufferedWriter out;
+    private BufferedReader in;
+    private final String chemin;
+    /** Nombre de fois où Stockfish ne répondait plus et a été relancé (pour le journal). */
+    public volatile int relances = 0;
 
     public Moteur(String chemin) throws IOException {
+        this.chemin = chemin;
+        demarre();
+    }
+
+    private void demarre() throws IOException {
         proc = new ProcessBuilder(chemin).redirectErrorStream(true).start();
         out = new BufferedWriter(new OutputStreamWriter(proc.getOutputStream()));
         in = new BufferedReader(new InputStreamReader(proc.getInputStream()));
@@ -33,7 +41,18 @@ public final class Moteur {
 
     private List<String> lisJusqua(String debut) throws IOException {
         List<String> lignes = new ArrayList<>();
+        // une position impossible (lecture fausse de l'échiquier) peut bloquer Stockfish : au bout de 8 s sans réponse
+        // complète, je le relance au lieu de bloquer toute l'appli
+        long limite = System.currentTimeMillis() + 8000L;
         while (true) {
+            while (!in.ready()) {
+                if (Reglages.MOTEUR_GARDE && System.currentTimeMillis() > limite) {
+                    relance();
+                    throw new IOException("Stockfish ne répondait plus : relancé");
+                }
+                try { Thread.sleep(2); } catch (InterruptedException e) { throw new IOException("interrompu"); }
+                if (!proc.isAlive() && !in.ready()) throw new IOException("Stockfish s'est arrêté");
+            }
             String l = in.readLine();
             if (l == null) throw new IOException("Stockfish s'est arrêté");
             lignes.add(l);
@@ -105,6 +124,12 @@ public final class Moteur {
             } catch (NumberFormatException ignored) { }
         }
         return Math.max(-1000, Math.min(1000, score));
+    }
+
+    private void relance() {
+        relances++;
+        try { proc.destroy(); } catch (Exception ignored) { }
+        try { demarre(); } catch (IOException ignored) { }
     }
 
     public void ferme() {

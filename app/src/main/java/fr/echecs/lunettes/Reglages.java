@@ -77,6 +77,10 @@ public final class Reglages {
     public static final boolean PRISES_A_COTE = oui("PRISES_A_COTE", true);
     /** Reprendre une partie en cours (peu de pièces sur l'échiquier) : plus besoin de 10 pièces de chaque camp. */
     public static final boolean REPRISE_MILIEU = oui("REPRISE_MILIEU", true);
+    /** Stockfish bloqué par une position impossible : relancé au bout de 8 s au lieu de figer l'appli. */
+    public static final boolean MOTEUR_GARDE = oui("MOTEUR_GARDE", true);
+    /** Lecture de l'échiquier refusée si la position est impossible (pion sur la 1re/8e rangée, rois collés…). */
+    public static final boolean POSITION_POSSIBLE = oui("POSITION_POSSIBLE", true);
     /** (simulation) détail des preuves accumulées dans le journal. */
     public static final boolean DEBUG_CUMUL = oui("DEBUG_CUMUL", false);
 }

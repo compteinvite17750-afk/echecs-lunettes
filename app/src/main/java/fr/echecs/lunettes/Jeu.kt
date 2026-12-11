@@ -509,6 +509,8 @@ class Jeu(app: Application) : AndroidViewModel(app) {
     return bloque
   }
   private var immobileNoteA = 0L
+  private var diagDemA = 0L
+  private var relancesVues = 0
 
   /** Fin de partie : la partie n'est plus gardée en mémoire pour un redémarrage (relancer = nouvelle partie). */
   private fun finirPartie() {
@@ -2190,6 +2192,8 @@ class Jeu(app: Application) : AndroidViewModel(app) {
     } finally {
       val dureeA = SystemClock.elapsedRealtime() - tDebA
       if (dureeA > 2500L) noter("ANALYSE lente : $dureeA ms (partieActive=$partieActive)")
+      val rl = moteur?.relances ?: 0
+      if (rl != relancesVues) { relancesVues = rl; noter("STOCKFISH ne répondait plus : relancé ($rl fois)") }
       _etat.update { it.copy(enAnalyse = false) }
     }
   }
@@ -2578,6 +2582,14 @@ class Jeu(app: Application) : AndroidViewModel(app) {
         return
       }
     }
+    run {
+      val t = SystemClock.elapsedRealtime()
+      if (t - diagDemA > 5000L) {
+        diagDemA = t
+        noter("DÉMARRAGE : ${cas.size} lecture(s) du plateau" + cas.joinToString("") { c -> " [rot=${c.rot} blancs=${c.r.obs.count { it == 1 }} noirs=${c.r.obs.count { it == 2 }} hors=${Lecteur.horsChamp(c.px).count { it }}]" } +
+            " partie gardée=${coups.size} coups relecture=$relectureForcee reprise=$autoReprise")
+      }
+    }
     if (cas.isEmpty()) {
       statut("Je cherche l'échiquier…")
       return
@@ -2686,6 +2698,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       }
     }
     val plateau = meilleurPlateau
+    if (SystemClock.elapsedRealtime() - diagDemA < 100L) noter("DÉMARRAGE : relecture de toutes les pièces, score=$meilleurScore" + (plateau?.let { " " + Lecteur.fen(it, joueur) } ?: " (aucune lecture valable)"))
     if (plateau == null || meilleurScore < 6) {
       lectureVue = null
       statut("Je n'arrive pas à reconnaître toutes les pièces.")
