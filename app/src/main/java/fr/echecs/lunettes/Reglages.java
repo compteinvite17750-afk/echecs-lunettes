@@ -97,6 +97,8 @@ public final class Reglages {
     public static final boolean IMMOBILE_DEVINE = oui("IMMOBILE_DEVINE", true);
     /** Pièce partie mais arrivée invisible : si une seule case d'arrivée reste possible (les autres vues vides), je la prends. */
     public static final boolean ARRIVEE_CACHEE = oui("ARRIVEE_CACHEE", true);
+    /** Couleur d'une pièce en partie cachée par une pièce plus proche : je regarde aussi le haut de sa boîte. */
+    public static final boolean COULEUR_HAUT = oui("COULEUR_HAUT", true);
     /** (simulation) détail des preuves accumulées dans le journal. */
     public static final boolean DEBUG_CUMUL = oui("DEBUG_CUMUL", false);
 }

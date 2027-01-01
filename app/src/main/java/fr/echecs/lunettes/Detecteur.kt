@@ -158,7 +158,31 @@ class Detecteur(modele: ByteArray) {
         tot += lum(zpx[yy * cw + xx])
         k++
       }
-      if (k > 0) dest.add(Pt(cx + cx0, cy + cy0 + BASE * h, tot / k, b.cls, b.conf.toDouble(), w, h))
+      var lumP = if (k > 0) tot / k else 0.0
+      // pièce en partie cachée par une pièce plus proche (sa boîte descend plus bas et couvre le milieu de celle-ci) :
+      // le milieu de la boîte montre surtout la pièce de devant (ex. tour noire derrière un fou blanc, lue « blanche »).
+      // Je regarde aussi le haut de la pièce (la partie visible) et je garde le plus sombre des deux.
+      if (Reglages.COULEUR_HAUT && k > 0 && liste === finales) {
+        val top = cy - h / 2
+        val bas = cy + h / 2
+        val devant = liste.any { o ->
+          o !== b && (o.cy + o.h / 2) / s > bas + 2 && (o.cx - o.w / 2) / s < cx + w * 0.2 &&
+              (o.cx + o.w / 2) / s > cx - w * 0.2 && (o.cy - o.h / 2) / s < top + h * 0.75
+        }
+        if (devant) {
+          val hy1 = max(0, (top + h * 0.1).toInt())
+          val hy2 = min(ch, max(hy1 + 1, (top + h * 0.4).toInt() + 1))
+          val hx1 = max(0, (cx - w * 0.15).toInt())
+          val hx2 = min(cw, max(hx1 + 1, (cx + w * 0.15).toInt() + 1))
+          val v = ArrayList<Double>()
+          for (yy in hy1 until hy2) for (xx in hx1 until hx2) v.add(lum(zpx[yy * cw + xx]))
+          if (v.isNotEmpty()) {
+            v.sort()
+            lumP = minOf(lumP, v[v.size / 2])
+          }
+        }
+      }
+      if (k > 0) dest.add(Pt(cx + cx0, cy + cy0 + BASE * h, lumP, b.cls, b.conf.toDouble(), w, h))
     }
     val obs = observer(pts, coinsPx) ?: IntArray(64)
     return Resultat(obs, finales.size, pts, faibles)
