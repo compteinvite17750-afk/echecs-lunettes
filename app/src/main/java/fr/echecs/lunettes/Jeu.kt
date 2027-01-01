@@ -518,7 +518,9 @@ class Jeu(app: Application) : AndroidViewModel(app) {
    */
   private fun immobileRecent(coup: String): Boolean {
     if (!Reglages.IMMOBILE || lectureVideo) return false
-    val premier = candPremier[coup] ?: return false
+    val maintenant0 = SystemClock.elapsedRealtime()
+    // coup deviné sur plusieurs images sans jamais avoir été le meilleur : je regarde les 12 dernières secondes
+    val premier = candPremier[coup] ?: (if (Reglages.IMMOBILE_DEVINE) maintenant0 - 12000L else return false)
     val apres = calmes.count { it >= premier }
     val dernier = calmes.lastOrNull() ?: return false
     val maintenant = SystemClock.elapsedRealtime()
@@ -1649,9 +1651,29 @@ class Jeu(app: Application) : AndroidViewModel(app) {
       val indices = memeDepart.map { Pair(it, indiceN[Partie.caseDe(it.substring(2, 4))]) }.sortedByDescending { it.second }
       // (l'image actuelle doit coller à ce coup : sinon la partie que j'ai en tête est sans doute fausse ailleurs)
       fun colle(c: String): Boolean = (notes.firstOrNull { it.coup == c }?.ecart ?: 99) - extras <= 3
-      if (indices[0].second >= 2 && indices[0].second >= (indices.getOrNull(1)?.second ?: 0) + 2 && colle(indices[0].first)) {
+      if (indices[0].second >= (if (Reglages.IMMOBILE_DEVINE) 3 else 2) && indices[0].second >= (indices.getOrNull(1)?.second ?: 0) + 2 && colle(indices[0].first) && !immobileRecent(indices[0].first)) {
         noter("CUMUL : arrivée mal vue pour $dep, entrevue en ${indices[0].first.substring(2, 4)} (${indices.joinToString { "${it.first.substring(2, 4)}:${it.second}" }})")
         return indices[0].first
+      }
+      // arrivée cachée : la pièce a quitté sa case depuis un moment ; parmi ses arrivées possibles, celles vues
+      // nettement vides sont exclues, et une case juste derrière une pièce aussi haute (ou plus) peut la cacher.
+      // S'il en reste UNE seule, c'est là qu'elle est allée.
+      if (Reglages.ARRIVEE_CACHEE && videeDepuis(de, camp) >= 8) {
+        val haut = mapOf('p' to 1, 'r' to 2, 'n' to 3, 'b' to 4, 'q' to 5, 'k' to 6)
+        val hMoi = haut[b[de].lowercaseChar()] ?: 9
+        val devant = if (moi == 'w') 8 else -8 // case juste devant, du côté de la caméra
+        val possibles = memeDepart.filter { c ->
+          val d = Partie.caseDe(c.substring(2, 4))
+          val vueVide = derniersObs.all { it[d] == 0 }
+          val f = d + devant
+          val cache = f in 0..63 && b[f] != '.' && (haut[b[f].lowercaseChar()] ?: 0) >= hMoi
+          val entrevue = derniersObs.any { it[d] < 0 || it[d] == camp }
+          !vueVide || cache || entrevue
+        }
+        if (possibles.size == 1 && colle(possibles[0]) && !immobileRecent(possibles[0])) {
+          noter("ARRIVÉE CACHÉE : $dep vide depuis ${videeDepuis(de, camp)} images, seule arrivée possible ${possibles[0].substring(2, 4)} (exclues : ${memeDepart.filter { it != possibles[0] }.joinToString { it.substring(2, 4) }})")
+          return possibles[0]
+        }
       }
       // jamais de coup adverse deviné : si je ne l'ai pas vu clairement, j'attends
       return null
@@ -1983,7 +2005,7 @@ class Jeu(app: Application) : AndroidViewModel(app) {
         if (!candPremier.containsKey(meilleur.coup)) candPremier[meilleur.coup] = tH
         // lecture nette (toutes les pièces vues ou presque) où la position actuelle colle au moins aussi bien que le meilleur coup :
         // c'est la preuve que rien n'a bougé
-        if (actuel <= meilleur.ecart && choix.vue.nbPieces() >= attendues - 1) {
+        if ((if (Reglages.CALME_STRICT) actuel < meilleur.ecart else actuel <= meilleur.ecart) && choix.vue.nbPieces() >= attendues - 1) {
           calmes.add(tH)
           while (calmes.size > 40) calmes.removeAt(0)
         }

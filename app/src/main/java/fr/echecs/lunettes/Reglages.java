@@ -91,6 +91,12 @@ public final class Reglages {
     public static final boolean RETYPER = oui("RETYPER", true);
     /** Reprise par relecture : je dis les pièces lues (hors pions) pour que tu vérifies. */
     public static final boolean DIRE_PIECES = oui("DIRE_PIECES", true);
+    /** « Rien n'a bougé » ne compte que s'il colle strictement mieux que le meilleur coup (une égalité = pièce cachée). */
+    public static final boolean CALME_STRICT = oui("CALME_STRICT", true);
+    /** Coup deviné sur plusieurs images : refusé aussi si des lectures récentes montrent que rien n'a bougé. */
+    public static final boolean IMMOBILE_DEVINE = oui("IMMOBILE_DEVINE", true);
+    /** Pièce partie mais arrivée invisible : si une seule case d'arrivée reste possible (les autres vues vides), je la prends. */
+    public static final boolean ARRIVEE_CACHEE = oui("ARRIVEE_CACHEE", true);
     /** (simulation) détail des preuves accumulées dans le journal. */
     public static final boolean DEBUG_CUMUL = oui("DEBUG_CUMUL", false);
 }
